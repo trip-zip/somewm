@@ -493,6 +493,21 @@ screen_removed(lua_State *L, screen_t *screen)
 		}
 	}
 
+	/* globalconf.drawins holds only visible drawins. Hidden ones on this
+	 * screen (e.g. a closed popup) are children of its node, which is
+	 * destroyed below, so collect them to reassign them with the rest. */
+	drawin_array_t hidden;
+	drawin_array_init(&hidden);
+	if (screen->node) {
+		struct node *child;
+		wl_list_for_each(child, &screen->node->children, link) {
+			drawin_t *d = child->owner;
+			if (child->owner_kind == DECLARE_KIND_DRAWIN && d
+					&& d->screen == screen && !d->visible)
+				drawin_array_append(&hidden, d);
+		}
+	}
+
 	/* Step 4: Mark screen as invalid */
 	widget_nodes_clear(&screen->layout);
 	screen_node_destroy(screen);
@@ -535,6 +550,9 @@ screen_removed(lua_State *L, screen_t *screen)
 	foreach(drawin, globalconf.drawins)
 		if ((*drawin)->screen == screen)
 			luaA_drawin_reassign_screen(L, *drawin);
+	foreach(drawin, hidden)
+		luaA_drawin_reassign_screen(L, *drawin);
+	drawin_array_wipe(&hidden);
 
 	/* Step 6: Emit class-level "list" signal to notify of screen array change */
 	luaA_class_emit_signal(L, &screen_class, "list", 0);
