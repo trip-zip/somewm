@@ -57,6 +57,7 @@ All notable changes to somewm will be documented in this file.
 - `selection.watcher`, `selection.acquire` and `selection.getter` deliver their signals (`selection_changed`, `request`, `release`, `data`, `data_end`). None of them reached a config before.
 - A config that scans `.desktop` files at startup, or uses lgi's `Gio.Async`, no longer ends the session at random with `attempt to call a number value` under LuaJIT.
 - A client restored from minimized or hidden draws at its new size again instead of keeping its old, smaller frame.
+- The screen no longer flickers on NVIDIA GPUs.
 
 ## [2.1.2] - 2026-11-06
 
