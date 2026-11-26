@@ -194,6 +194,11 @@ end
 
 
 
+-- Icon theme lookups by theme, size and name, misses cached as false. A
+-- miss stats thousands of files, and apps such as nm-applet change their
+-- IconName several times per second.
+local theme_lookup_cache = {}
+
 --- Look up an icon by freedesktop name.
 -- @tparam string icon_name The icon name (e.g., "network-wired")
 -- @tparam number size The desired size
@@ -244,8 +249,13 @@ local function lookup_icon_by_name(icon_name, size, theme_path)
     local icon_theme = get_icon_theme()
     if icon_theme then
         local theme_name = beautiful.icon_theme or "hicolor"
-        local it = icon_theme(theme_name)
-        local path = it:find_icon_path(icon_name, size or 24)
+        size = size or 24
+        local key = theme_name .. "\0" .. size .. "\0" .. icon_name
+        local path = theme_lookup_cache[key]
+        if path == nil or (path ~= false and not gfs.file_readable(path)) then
+            path = icon_theme(theme_name):find_icon_path(icon_name, size) or false
+            theme_lookup_cache[key] = path
+        end
         if path then
             return path
         end
