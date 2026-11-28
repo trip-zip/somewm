@@ -486,7 +486,13 @@ local function text_run(w, layout)
 
             it:get_font(d, nil, nil)
             if first then
-                run_desc, run_color, first = d, color, false
+                run_desc, first = d, false
+                -- The first range's colour colours the whole text, so take
+                -- it only when the range is the whole text. A span over a
+                -- part draws as a FOREGROUND run above.
+                if start == 0 and finish >= #text then
+                    run_color = color
+                end
             elseif d:to_string() ~= run_desc:to_string() then
                 clay.ignore(w, "markup", "has more than one run and is drawn as one")
             end
