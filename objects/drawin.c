@@ -978,6 +978,10 @@ drawin_set_visible(lua_State *L, int udx, bool v)
 	/* Update globalconf.drawins array to track visible drawins
 	 * This matches AwesomeWM's drawin_map/unmap pattern (drawin.c:385-402) */
 	if (v) {
+		/* Its screen was removed while no other screen existed */
+		if (!drawin->screen)
+			drawin_assign_screen(L, drawin, udx);
+
 		/* Add to visible drawins array if not already present */
 		bool already_in_array = false;
 		foreach(item, globalconf.drawins) {
