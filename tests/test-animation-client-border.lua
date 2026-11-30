@@ -56,6 +56,29 @@ runner.run_async(function()
         end
     end
     assert(checked >= 2, 'did not sample the shrinking border')
+
+    -- The border of a client that drew another size sits on its own element.
+    -- A focus change eases it on the frame's curve after the frame's delay.
+    async.sleep(.8)
+    assert(awesome._clay_tree(s):find('CHROME_CUT', 1, true), 'the client does not hold a chrome')
+    c.animation = {focus = 1, layout = 0, delay = .5, easing = 'linear'}
+    client.focus = c
+    async.sleep(1.8)
+    local bx, by, _, bheight = frame()
+    local function border_green()
+        local _, g = capture.read(s.content, bx + 2, math.floor(by + bheight / 2))
+        return g
+    end
+    assert(border_green() < 15, 'the border did not start magenta: g=' .. border_green())
+    client.focus = other
+    c.border_color = '#ffff00'
+    async.sleep(.25)
+    assert(border_green() < 40, 'the border moved inside the delay: g=' .. border_green())
+    async.sleep(.7)
+    local mid = border_green()
+    assert(mid > 40 and mid < 215, 'the border is not mid-ease 0.45 s after the delay: g=' .. mid)
+    assert(async.wait_for_condition(function() return border_green() > 240 end, 1.5, .05),
+        'the border did not settle: g=' .. border_green())
     c:kill()
     other:kill()
     async.sleep(.2)

@@ -366,7 +366,7 @@ end
 local describe_client = require("awful.client.clay").describe
 local slot_warned = setmetatable({}, {__mode = "k"})
 local refused_warned = setmetatable({}, {__mode = "k"})
-local function expand(node, taken)
+local function expand(node, taken, counter)
     if node.client then
         taken[node.client] = true
         if (node.x ~= nil and type(node.w) ~= "number")
@@ -386,11 +386,12 @@ local function expand(node, taken)
             node.x11_configure_serial = request and request.serial or nil
             return node
         end
-        return describe_client(node.client, node)
+        counter[1] = counter[1] + 1
+        return describe_client(node.client, node, counter[1])
     end
     if node.children then
         local children = {}
-        for _, child in ipairs(node.children) do children[#children + 1] = expand(child, taken) end
+        for _, child in ipairs(node.children) do children[#children + 1] = expand(child, taken, counter) end
         node.children = children
     end
     return node
@@ -429,7 +430,8 @@ capi.awesome.connect_signal("clay::declare", function()
             protected_call(function()
                 local current = layout.get(s)
                 local taken = {}
-                local tree = current._clay and expand(current._clay(s), taken)
+                local counter = {0}
+                local tree = current._clay and expand(current._clay(s), taken, counter)
                     or {name = "WORKAREA", w = "grow", h = "grow", children = {}}
                 tree.children = tree.children or {}
                 local visible = s.clients

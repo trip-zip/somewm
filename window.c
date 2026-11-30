@@ -250,6 +250,7 @@ initialcommitnotify(struct wl_listener *listener, void *data)
 
 static void client_apply_surface_clip(Client *c);
 static void configure_retry_arm(Client *c);
+static int64_t monotonic_msec(void);
 
 /* The size the last commit drew, kept when it is neither the size of the
  * configure the commit acknowledges nor the box the last solve gave the
@@ -278,6 +279,7 @@ client_committed_update(Client *c, bool queued)
 	c->committed_width = width;
 	c->committed_height = height;
 	c->configure_retries = 0;
+	c->configure_retry_msec = monotonic_msec();
 	luaA_object_push(L, c);
 	if (queued)
 		some_event_queue_signal0(L, -1, SIG_PROPERTY_COMMITTED_SIZE);
@@ -1591,11 +1593,12 @@ client_apply_surface_clip(Client *c)
 /* A client that acknowledged its size and committed another is sent that
  * size again: ghostty draws its old size once after a scale change and
  * then the next size it is sent, a terminal rounds to whole cells. At most
- * three re-sends a second apart while the committed size stays the same,
- * then the client is drawn at the size it committed. A timer sends them,
- * since an unfocused ghostty commits only when it is configured. */
-#define CONFIGURE_RETRIES 3
-#define CONFIGURE_RETRY_MS 1000
+ * five re-sends with exponential backoff (250ms, 500ms, 1s, 2s, 4s) while
+ * the committed size stays the same, then the client is drawn at the size
+ * it committed. A timer sends them, since an unfocused ghostty commits
+ * only when it is configured. */
+#define CONFIGURE_RETRIES 5
+#define CONFIGURE_RETRY_MS 250
 
 static int64_t
 monotonic_msec(void)
@@ -1631,14 +1634,15 @@ configure_retry(void *data)
 static void
 configure_retry_arm(Client *c)
 {
-	int64_t wait;
+	int64_t backoff, wait;
 
 	if (!c->committed_width || c->configure_retries >= CONFIGURE_RETRIES)
 		return;
 	if (!c->configure_retry)
 		c->configure_retry = wl_event_loop_add_timer(some_get_event_loop(),
 			configure_retry, c);
-	wait = c->configure_retry_msec + CONFIGURE_RETRY_MS - monotonic_msec();
+	backoff = (int64_t)CONFIGURE_RETRY_MS << c->configure_retries;
+	wait = c->configure_retry_msec + backoff - monotonic_msec();
 	wl_event_source_timer_update(c->configure_retry, wait > 1 ? (int)wait : 1);
 }
 

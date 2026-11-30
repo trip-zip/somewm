@@ -86,8 +86,8 @@ struct node_words {
 	bool content_radius_table;
 	float opacity;
 	shadow_config_t *shadow; /* owned, NULL selects the theme */
-	struct widget_transition transition;
 	int animation_ref;
+	bool animation_visible; /* the policy names an entrance or an exit */
 	bool animation_disabled;
 	uint8_t scroll;
 	float aspect;

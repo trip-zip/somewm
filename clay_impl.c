@@ -221,30 +221,58 @@ clay_transition_admit(const struct clay_transition_baseline *states, size_t len)
     return true;
 }
 
-void
-clay_exit_initial(Clay_TransitionCallbackArguments *arguments)
+/* The record of the running callback is the one whose current state the
+ * arguments point at. One scan serves the element id, the owner metadata and
+ * the first exit callback. */
+void *
+clay_transition_record(Clay_TransitionCallbackArguments *arguments, uint32_t *id)
 {
-    if (arguments->transitionState != CLAY_TRANSITION_STATE_EXITING || arguments->elapsedTime != 0) return;
     Clay_Context *context = Clay_GetCurrentContext();
     for (int32_t i = 0; i < context->transitionDatas.length; i++) {
         Clay__TransitionDataInternal *record = &context->transitionDatas.internalArray[i];
         if (&record->currentState != arguments->current) continue;
-        record->initialState = record->currentState;
-        arguments->initial = record->initialState;
-        return;
+        if (arguments->transitionState == CLAY_TRANSITION_STATE_EXITING && arguments->elapsedTime == 0) {
+            record->initialState = record->currentState;
+            arguments->initial = record->initialState;
+            /* Clay lays an exiting element out at the next sibling's offset
+             * (clay.h:3176). Position among the active properties keeps the
+             * box the exit started from, moved only by a slide. */
+            record->activeProperties |= CLAY_TRANSITION_PROPERTY_POSITION;
+            arguments->properties |= CLAY_TRANSITION_PROPERTY_POSITION;
+        }
+        *id = record->elementId;
+        return record->elementThisFrame->config.userData;
     }
+    *id = 0;
+    return NULL;
 }
 
-void *
-clay_transition_userdata(const Clay_TransitionCallbackArguments *arguments)
+bool
+clay_transition_target_box(Clay_ElementId id, Clay_BoundingBox *out)
 {
     Clay_Context *context = Clay_GetCurrentContext();
     for (int32_t i = 0; i < context->transitionDatas.length; i++) {
         Clay__TransitionDataInternal *record = &context->transitionDatas.internalArray[i];
-        if (&record->currentState == arguments->current)
-            return record->elementThisFrame->config.userData;
+        if (record->elementId != id.id) continue;
+        *out = record->targetState.boundingBox;
+        return true;
     }
-    return NULL;
+    return false;
+}
+
+/* Returns how many records are active and writes the first cap ids. */
+size_t
+clay_active_transitions(uint32_t *ids, size_t cap)
+{
+    Clay_Context *context = Clay_GetCurrentContext();
+    size_t len = 0;
+    for (int32_t i = 0; i < context->transitionDatas.length; i++) {
+        Clay__TransitionDataInternal *record = &context->transitionDatas.internalArray[i];
+        if (record->state == CLAY_TRANSITION_STATE_IDLE) continue;
+        if (len < cap) ids[len] = record->elementId;
+        len++;
+    }
+    return len;
 }
 
 void
@@ -349,16 +377,4 @@ clay_element_view(int32_t index, struct clay_element_view *out)
         }
 		out->floating = el->config.floating.attachTo != CLAY_ATTACH_TO_NONE;
 	}
-}
-
-bool
-clay_transitions_active(void)
-{
-	Clay_Context *context = Clay_GetCurrentContext();
-
-	for (int32_t i = 0; i < context->transitionDatas.length; i++)
-		if (Clay__TransitionDataInternalArray_Get(&context->transitionDatas, i)->state
-				!= CLAY_TRANSITION_STATE_IDLE)
-			return true;
-	return false;
 }

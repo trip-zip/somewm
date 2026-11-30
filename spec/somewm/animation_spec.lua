@@ -1,19 +1,16 @@
 describe("somewm.animation", function()
-    local animation, theme, grabbing, saved_theme, saved_mouse, saved_alias
+    local animation, theme, saved_theme, saved_alias
     before_each(function()
         saved_theme = package.loaded.beautiful
-        saved_mouse = _G.mousegrabber
         saved_alias = package.loaded["somewm.layout_animation"]
-        theme, grabbing = {}, false
+        theme = {}
         package.loaded.beautiful = theme
-        _G.mousegrabber = {isrunning = function() return grabbing end}
         package.loaded["somewm.animation"] = nil
         package.loaded["somewm.layout_animation"] = nil
         animation = require("somewm.animation")
     end)
     after_each(function()
         package.loaded.beautiful = saved_theme
-        _G.mousegrabber = saved_mouse
         package.loaded["somewm.layout_animation"] = saved_alias
         package.loaded["somewm.animation"] = nil
     end)
@@ -36,6 +33,15 @@ describe("somewm.animation", function()
         theme.animation_duration, theme.animation_layout_duration = 0.5, 0.4
         assert.equals(0.2, settled({animation = {layout = 0.2}}, "layout").duration)
         assert.equals(0, settled({animation = false}, "layout").duration)
+    end)
+    it("animates nothing on a client whose policy was refused, theme defaults included", function()
+        theme.animation_duration, theme.animation_appear = 0.5, "fade"
+        local object = {animation = {layout = "slow"}, _private = {animation_foreign = true}}
+        local word = settled(object, "layout")
+        assert.equals(0, word.duration)
+        assert.is_nil(word.tag_exit)
+        assert.is_nil(word.exit)
+        assert.is_nil(animation.word(object, "appear").enter)
     end)
     it("reads each trigger and theme default on every call", function()
         theme.animation_duration = 0.5
@@ -167,21 +173,22 @@ describe("somewm.animation", function()
         end
         assert.is_false(animation.has_effect(nil, "grow"))
     end)
-    it("disables composed client policies without changing duration precedence", function()
+    -- The frame snaps a word while motion is off and still emits its signals.
+    it("keeps a composed client policy while motion is off", function()
         theme.animation_duration = 2
         theme.animation_appear_duration = 1
         local object = {animation = {appear = {"fade", "grow"}, disappear = {"fade", "slide_left"}}}
-        assert.equals(1, animation.word(object, "appear").duration)
-        grabbing = true
-        local word = animation.word(object, "appear")
-        assert.equals(0, word.duration)
-        assert.equals(0, word.exit_duration)
-        grabbing = false
+        local moving = animation.word(object, "appear")
+        assert.equals(1, moving.duration)
         animation.enabled = false
-        assert.equals(0, animation.word(object, "appear").duration)
+        assert.same(moving, animation.word(object, "appear"))
         animation.enabled = true
+        animation.reduced_motion = true
+        assert.same(moving, animation.word(object, "appear"))
+        animation.reduced_motion = nil
+        assert.equals(2, moving.exit_duration)
         object.animation = false
-        word = animation.word(object, "appear")
+        local word = animation.word(object, "appear")
         assert.is_nil(word.enter)
         assert.equals(0, word.duration)
     end)
@@ -195,15 +202,13 @@ describe("somewm.animation", function()
         object.animation = nil
         assert.same({properties = "box", duration = 0}, animation.word(object, "layout"))
     end)
-    it("snaps during mouse grabs and while globally disabled", function()
+    it("keeps the layout duration while motion is off", function()
         local object = {animation = {layout = 0.3}}
         settled(object, "layout")
-        grabbing = true
-        assert.equals(0, animation.word(object, "layout").duration)
-        grabbing = false
         animation.enabled = false
-        assert.equals(0, animation.word(object, "layout").duration)
+        assert.equals(0.3, animation.word(object, "layout").duration)
         animation.enabled = true
+        animation.reduced_motion = true
         assert.equals(0.3, animation.word(object, "layout").duration)
     end)
     it("requests a frame when the global switch changes", function()
@@ -242,8 +247,8 @@ describe("somewm.animation", function()
         object.forced_width = 20
         assert.equals(0, animation.widget_word(object, mapping, policy).duration)
         policy.field = {forced_width = 1}
-        grabbing = true
-        assert.equals(0, animation.widget_word(object, mapping, policy).duration)
+        animation.enabled = false
+        assert.equals(1, animation.widget_word(object, mapping, policy).duration)
     end)
 
     it("reads widget theme durations below the object and one-shot levels", function()
@@ -263,6 +268,171 @@ describe("somewm.animation", function()
         assert.equals(.3, animation.widget_word(object, mapping, policy).duration)
         policy.off = true
         assert.equals(0, animation.widget_word(object, mapping, policy).duration)
+    end)
+
+    it("omits enter and exit effects when their trigger duration is zero", function()
+        theme.animation_layout_duration = 0.2
+        local object = {}
+        local tag_word = animation.word(object, "tag")
+        assert.equals(0, tag_word.duration)
+        assert.is_nil(tag_word.enter)
+        assert.is_nil(tag_word.tag_exit)
+
+        theme.animation_focus_duration = 0.1
+        local combo = animation.word(object, {"tag", "focus"})
+        assert.is_nil(combo.enter)
+
+        theme.animation_appear = "grow"
+        theme.animation_disappear = "fade"
+        local appear_word = animation.word({}, "appear")
+        assert.equals(0, appear_word.duration)
+        assert.is_nil(appear_word.enter)
+        assert.is_nil(appear_word.exit)
+    end)
+
+    it("propagates easing, delay, and stagger through client and widget words", function()
+        theme.animation_easing = "ease_in_out"
+        theme.animation_delay = 0.05
+        local c = {animation = {duration = 0.3, easing = {0.25, 0.1, 0.25, 1.0}, delay = 0.1}}
+        settled(c, "layout")
+        local cw = animation.word(c, "layout")
+        assert.equals(0.3, cw.duration)
+        assert.same({0.25, 0.1, 0.25, 1.0}, cw.easing)
+        assert.equals(0.1, cw.delay)
+
+        local custom_fn = function(t) return t * t end
+        local w = {bg = "#111111"}
+        local policy = {item = {}, field = {duration = 0.25, properties = {"bg", "position"}, easing = custom_fn, delay = 0.02}, stagger_delay = 0.06}
+        local mapping = {bg = "background", position = "position"}
+        animation.widget_word(w, mapping, policy)
+        local ww = animation.widget_word(w, mapping, policy)
+        assert.equals(0.25, ww.duration)
+        assert.equals(custom_fn, ww.easing)
+        assert.is_true(math.abs(ww.delay - 0.08) < 1e-6)
+    end)
+
+    it("supports unified theme defaults for panels and widgets", function()
+        theme.animation_panel_duration = 0.25
+        theme.animation_panel_enter = "slide_left"
+        theme.animation_panel_exit = "fade"
+        theme.animation_panel_easing = "linear"
+        theme.animation_panel_delay = 0.04
+        local pw = animation.panel_word({})
+        assert.equals(0.25, pw.duration)
+        assert.equals("slide_left", pw.enter)
+        assert.equals("fade", pw.exit)
+        assert.equals("linear", pw.easing)
+        assert.equals(0.04, pw.delay)
+
+        theme.animation_widget_duration = 0.35
+        theme.animation_widget_easing = "ease_in"
+        theme.animation_widget_delay = 0.03
+        local w = {bg = "#222222"}
+        local policy = {item = {}, field = {bg = true}}
+        local mapping = {bg = "background"}
+        animation.widget_word(w, mapping, policy)
+        local ww = animation.widget_word(w, mapping, policy)
+        assert.equals(0.35, ww.duration)
+        assert.equals("ease_in", ww.easing)
+        assert.equals(0.03, ww.delay)
+    end)
+
+    it("respects reduced_motion and emits property signals", function()
+        local old = _G.awesome
+        local frames = 0
+        _G.awesome = {_clay_dirty = function() frames = frames + 1 end}
+        local enabled_events, rm_events = {}, {}
+        animation:connect_signal("property::enabled", function(_, v)
+            enabled_events[#enabled_events + 1] = v
+        end)
+        animation:connect_signal("property::reduced_motion", function(_, v)
+            rm_events[#rm_events + 1] = v
+        end)
+        theme.animation_layout_duration = 0.3
+        local c = {}
+        settled(c, "layout")
+        assert.equals(0.3, animation.word(c, "layout").duration)
+        animation.enabled = false
+        animation.enabled = false
+        animation.enabled = true
+        assert.same({false, true}, enabled_events)
+        animation.reduced_motion = true
+        assert.is_true(animation.reduced_motion)
+        -- The word keeps its duration. The frame snaps it.
+        assert.equals(0.3, animation.word(c, "layout").duration)
+        assert.is_true(frames >= 3)
+        animation.reduced_motion = false
+        assert.is_false(animation.reduced_motion)
+        assert.equals(0.3, animation.word(c, "layout").duration)
+        assert.same({true, false}, rm_events)
+        animation.reduced_motion = nil
+        _G.awesome = old
+    end)
+
+    it("ignores a theme value the frame cannot read and warns once for the key", function()
+        local debug = require("gears.debug")
+        local saved, warnings = debug.print_warning, {}
+        debug.print_warning = function(text) warnings[#warnings + 1] = text end
+        theme.animation_duration = 0.4
+        theme.animation_easing = "bouncy"
+        theme.animation_appear = "wobble"
+        local object = {}
+        local word = settled(object, "layout")
+        local appear = animation.word(object, "appear")
+        debug.print_warning = saved
+        assert.equals(0.4, word.duration)
+        assert.is_nil(word.easing)
+        assert.is_nil(appear.enter)
+        table.sort(warnings)
+        assert.same({
+            "somewm.animation: beautiful.animation_appear is not valid and is ignored",
+            "somewm.animation: beautiful.animation_easing is not valid and is ignored",
+        }, warnings)
+    end)
+
+    it("holds no property after a policy of only enter or exit is removed", function()
+        local object, policy = {}, {item = {}, field = {duration = 1, enter = "fade"}}
+        local mapping = {forced_width = "width"}
+        assert.equals("fade", animation.widget_word(object, mapping, policy).enter)
+        policy.field = nil
+        assert.same({duration = 1, properties = false}, animation.widget_word(object, mapping, policy))
+    end)
+
+    it("uses unified client enter/exit on tag switches unless tag overrides it", function()
+        local c = {animation = {duration = 0.4, enter = "fade", exit = "slide_left"}}
+        local tw = animation.word(c, "tag")
+        assert.equals("fade", tw.enter)
+        assert.equals("slide_left", tw.tag_exit)
+        assert.equals(0.4, tw.duration)
+        assert.equals(0.4, tw.tag_duration)
+
+        local c2 = {animation = {duration = 0.4, enter = "fade", exit = "slide_left", tag = "scale"}}
+        local tw2 = animation.word(c2, "tag")
+        assert.equals("scale", tw2.enter)
+        assert.equals("scale", tw2.tag_exit)
+    end)
+
+    it("supports widget enter/exit and defaults unified duration to box", function()
+        local w = {}
+        local p1 = {item = {}, field = {duration = 0.5, enter = "fade", exit = "fade"}}
+        local w1 = animation.widget_word(w, {box = "box", bg = "background"}, p1)
+        assert.equals(0.5, w1.duration)
+        assert.equals("fade", w1.enter)
+        assert.equals("fade", w1.exit)
+        assert.equals(0.5, w1.exit_duration)
+        assert.equals("above", w1.exit_order)
+        local ordered = {item = {}, field = {duration = 0.5, exit = "fade", exit_order = "underneath"}}
+        assert.equals("underneath", animation.widget_word({}, {box = "box"}, ordered).exit_order)
+        local entering = {item = {}, field = {duration = 0.5, enter = "fade"}}
+        assert.is_nil(animation.widget_word({}, {box = "box"}, entering).exit_order)
+
+        local w2_obj = {}
+        local p2 = {item = {}, field = {duration = 0.3}}
+        local first = animation.widget_word(w2_obj, {box = "box", bg = "background"}, p2)
+        assert.equals(0, first.duration)
+        local second = animation.widget_word(w2_obj, {box = "box", bg = "background"}, p2)
+        assert.equals(0.3, second.duration)
+        assert.same({"box"}, second.properties)
     end)
 
 end)

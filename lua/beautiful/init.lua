@@ -143,6 +143,11 @@ local active_font
 -- @tfield string beautiful.theme_path
 -- @param string
 
+-- A wibox resolves its panel animation from the theme, once per change.
+local function animation_theme_changed()
+    if awesome and awesome._animation_theme_changed then awesome._animation_theme_changed() end
+end
+
 --- Load a font from a string or a font description.
 --
 -- @see https://developer.gnome.org/pango/stable/pango-Fonts.html#pango-font-description-from-string
@@ -259,6 +264,7 @@ end
 -- @treturn true|nil True if successful, nil in case of error.
 -- @staticfct beautiful.init
 function beautiful.init(config)
+    animation_theme_changed()
     if config then
         local state, t_theme = nil, nil
         local homedir = os.getenv("HOME")
@@ -321,6 +327,7 @@ end
 
 function beautiful.mt:__newindex(k, v)
     theme[k] = v
+    if type(k) == "string" and k:sub(1, 10) == "animation_" then animation_theme_changed() end
 end
 
 -- Set the default font

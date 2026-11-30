@@ -108,12 +108,32 @@ struct widget_binding {
  *
  * Colors are straight alpha, 0-1, as everywhere else on this side; an alpha
  * of zero means the node draws no fill or no ring. */
+enum widget_easing {
+    WIDGET_EASING_EASE_OUT = 0,
+    WIDGET_EASING_LINEAR,
+    WIDGET_EASING_EASE_IN,
+    WIDGET_EASING_EASE_IN_OUT,
+    WIDGET_EASING_BEZIER,
+    WIDGET_EASING_LUT,
+};
+
+#define WIDGET_EASING_LUT_SIZE 65
+
 struct widget_transition {
     bool enabled;
+    bool fg_transition;
+    bool opacity_transition;
     uint16_t enter_state, exit_state, tag_exit;
     uint8_t exit_order;
+    uint8_t easing;
+    uint16_t lut_id;
     uint16_t properties;
     float duration, exit_duration, tag_duration;
+    float delay;
+    float bezier[4];
+    /* The occurrence that receives animation::start and animation::end when
+     * the node runs another widget's policy. 0 is the node's own. */
+    uint32_t occurrence;
 };
 
 struct widget_node {
@@ -216,6 +236,7 @@ struct widget_node {
 	uint8_t text_align;  /* Clay_TextAlignment */
 	bool ellipsize;      /* RENDER_TEXT_ELLIPSIZE on the config's userData */
 	float fg[4];
+	float opacity;       /* 0..1 when transition.opacity_transition is set */
 };
 
 /* The text every text node of one drawin holds, together. Clay's render
@@ -275,7 +296,8 @@ enum widget_transition_state {
     WIDGET_TRANSITION_SCALES = 1984,
 };
 uint16_t widget_transition_properties(uint16_t state);
-bool widget_read_transition(lua_State *L, int idx, struct widget_transition *transition);
+void widget_read_transition_table(lua_State *L, int idx, struct widget_transition *transition, bool warn);
+const float *widget_easing_lut_get(uint16_t id);
 
 /* Replace the stored tree with the compiled table at idx.
  * NONE, MALFORMED and OVER_BUDGET show nothing. */
