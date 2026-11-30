@@ -160,6 +160,21 @@ done:
 	lua_settop(L, stack_top);
 }
 
+/* Called on every visibility change, not only from arrange(): minimize,
+ * hidden and sticky never reach arrange(). */
+void
+window_client_sync_suspended(Client *c)
+{
+	if (client_is_mapped(c))
+		client_set_suspended(c, !client_isvisible(c));
+}
+
+bool
+window_client_suspended(Client *c)
+{
+	return !client_is_x11(c) && c->surface.xdg->toplevel->scheduled.suspended;
+}
+
 void
 arrange(Monitor *m)
 {
@@ -180,10 +195,8 @@ arrange(Monitor *m)
 	 * the mark below is what makes it re-derive one. */
 	foreach(client, globalconf.clients) {
 		c = *client;
-		if (!c->mon || c->mon != m || !client_is_mapped(c))
-			continue;
-
-		client_set_suspended(c, !client_isvisible(c));
+		if (c->mon == m)
+			window_client_sync_suspended(c);
 	}
 
 	if (m->declare)
