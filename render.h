@@ -109,6 +109,8 @@ int render_reconcile(struct render_state *rs, Clay_RenderCommandArray commands,
 void render_constraints_begin(struct render_state *rs);
 void render_constraint(struct render_state *rs, uint64_t owner,
     Clay_BoundingBox box, bool border);
+void render_client_target(struct render_state *rs, uint64_t owner,
+    int width, int height);
 
 /* Identify OUTPUT, whose own rectangle and untinted image paint below all
  * other commands. Zero leaves every element in ordinary command order. */

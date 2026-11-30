@@ -37,6 +37,7 @@ local beautiful = require("beautiful")
 local gcolor = require("gears.color")
 local gshape = require("gears.shape")
 local gsurface = require("gears.surface")
+local animation_policy = require("somewm.animation_policy")
 
 local cairo = require("lgi").cairo
 local clay = {}
@@ -532,25 +533,99 @@ local function defined_at(fn)
     return file .. ":" .. info.linedefined
 end
 
+local function is_scale(word) return word:sub(1, 5) == "scale" end
+local entrance_keys = {"enter", "exit"}
+
+-- An enter or exit value without its scale words: the value itself when it
+-- has none, nil when nothing is left.
+local function without_scale(value)
+    if type(value) == "string" then return not is_scale(value) and value or nil end
+    local kept, dropped = {}, false
+    for _, word in ipairs(value) do
+        if is_scale(word) then dropped = true else kept[#kept + 1] = word end
+    end
+    if not dropped then return value end
+    return kept[1] and kept or nil
+end
+
+-- A scale word is drawn for a client or a wibox, never for one widget. The
+-- policy is copied without it, so the widget does not wait out an exit that
+-- shows nothing. A policy left with no effect and no properties animates
+-- nothing, instead of falling back to the box.
+local function widget_policy(w, field)
+    if type(field) ~= "table" then return field end
+    local copy
+    for _, key in ipairs(entrance_keys) do
+        local value = field[key]
+        if type(value) == "string" or type(value) == "table" then
+            local kept = without_scale(value)
+            if kept ~= value then
+                clay.ignore(w, "animation." .. key,
+                    "names a scale word, which only a client or a wibox draws; the widget uses the other words")
+                if not copy then
+                    copy = {}
+                    for k, v in pairs(field) do copy[k] = v end
+                end
+                copy[key] = kept or false
+            end
+        end
+    end
+    if copy and not copy.enter and not copy.exit and copy.properties == nil then
+        copy.properties = false
+    end
+    return copy or field
+end
+
+-- The properties every widget animates and the frame's word for each. A
+-- describer adds its own in animate_properties.
+local animated = {
+    forced_width = "width", forced_height = "height",
+    width = "width", height = "height",
+    size = "size", position = "position", box = "box",
+    opacity = "opacity",
+}
+
+-- mapping with one more property. The shared table is copied on its first
+-- addition.
+local function with_property(mapping, property, word)
+    if mapping == animated then
+        mapping = {}
+        for name, frame_word in pairs(animated) do mapping[name] = frame_word end
+    end
+    mapping[property] = word
+    return mapping
+end
+
 local function describe(w, fg, st, item, offer)
     local record = w._clay
-    local field = w._private.animation
-    local once = st.animation_once[w]
-    if once == nil then
-        once = require("wibox.widget.base").take_animation(w) or false
-        st.animation_once[w] = once
+    local field = widget_policy(w, w._private.animation)
+    if field == nil and item.layout_dur and item.layout_dur > 0 then
+        field = {
+            duration = item.layout_dur,
+            properties = "position",
+            easing = item.layout_easing,
+            delay = item.layout_delay,
+        }
     end
-    local supported = {forced_width = true, forced_height = true}
-    for property in pairs(record and record.animate_properties or {}) do supported[property] = true end
-    if record and record.animate_value then supported.value = true end
+    local once = st.animation_once[w]
+    local own = record and record.animate_properties
     for _, settings in ipairs{type(field) == "table" and field or {}, once or {}} do
         for property in pairs(settings) do
-            if not supported[property] then
+            local supported = animated[property] or property == "fg" or own and own[property]
+                or property == "value" and record and record.animate_value
+            if not supported and not animation_policy.is_transition_key(property) then
                 clay.ignore(w, "animation." .. property, "is unsupported; changes snap")
             end
         end
     end
-    st.animation_policies[item] = {field = field, once = once or nil, off = item.animation_off, item = item}
+    local policy = {
+        field = field,
+        once = once or nil,
+        off = item.animation_off,
+        item = item,
+        stagger_delay = item.stagger_delay,
+    }
+    st.animation_policies[item] = policy
 
     if w._private.visible == false then return nil end
     local methods
@@ -581,20 +656,57 @@ local function describe(w, fg, st, item, offer)
         local p = w._private
         if p.forced_width then node.w, node.wsrc = p.forced_width, "user" end
         if p.forced_height then node.h, node.hsrc = p.forced_height, "user" end
-        local mapping = {forced_width = "width", forced_height = "height"}
+        local mapping = animated
         for property, word in pairs(record.animate_properties or {}) do
             local custom = property == "bg" and (node.fill or node.shape)
                 or property ~= "bg" and node.stroke
             if custom then
-                local policy = st.animation_policies[item]
                 local setting = policy.once and policy.once[property]
                     or type(field) == "table" and field[property]
                 if type(setting) == "number" then
                     clay.ignore(w, "animation." .. property, "uses a custom fill or stroke; changes snap")
                 end
-            else mapping[property] = word end
+            else mapping = with_property(mapping, property, word) end
+        end
+        local wants_opacity = animation_policy.has_property(field, once or nil, "opacity", "opacity")
+        if wants_opacity then
+            node.opacity = p.opacity ~= nil and p.opacity or 1
+        end
+        local wants_fg = animation_policy.has_property(field, once or nil, "fg", "fg")
+        local fg_owner
+        local has_border = node.border and node.bw and ((node.bw[1] or 0) > 0 or (node.bw[2] or 0) > 0
+            or (node.bw[3] or 0) > 0 or (node.bw[4] or 0) > 0)
+        if wants_fg and has_border then
+            -- The border color is taken, so the text below runs the policy.
+            -- The table is kept while the policy is the same: a descendant's
+            -- cache entry compares it by identity.
+            local kept = item.fg_own
+            if not (kept and kept.field == field and kept.once == policy.once and kept.off == policy.off) then
+                kept = policy
+                item.fg_own = kept
+            end
+            item.fg_anim = kept
+        elseif wants_fg or (item.fg_anim and node.specs and node.specs[1] and node.specs[1].text) then
+            local rgba = clay.solid_rgba(node_fg or fg)
+            if rgba then
+                node.fg = { rgba[1], rgba[2], rgba[3], rgba[4] }
+                mapping = with_property(mapping, "fg", "fg")
+                if not wants_fg then
+                    fg_owner = item.fg_anim.item
+                    st.animation_policies[item] = {
+                        field = item.fg_anim.field,
+                        once = item.fg_anim.once,
+                        off = item.animation_off,
+                        item = item,
+                        stagger_delay = item.stagger_delay,
+                    }
+                end
+            end
         end
         clay.animate(w, node, mapping, st, item)
+        -- The text runs the bordered ancestor's fg policy, and the ancestor
+        -- emits its signals.
+        if fg_owner and node.transition then node.transition.occurrence = fg_owner.id end
     end
     return node, node_fg
 end
@@ -909,6 +1021,8 @@ end
 
 local function compile_specs(st, specs, parent, fg, bound, box, alpha, parent_fit, along, stack)
     local nodes = {}
+    local stagger = parent.widget and require("somewm.animation").stagger(parent.widget, "widget") or 0
+    local child_index = 0
 
     for _, spec in ipairs(specs) do
         if stack then
@@ -927,6 +1041,8 @@ local function compile_specs(st, specs, parent, fg, bound, box, alpha, parent_fi
         local spec_box = spec_bound(spec, outer, along, #specs == 1 or stack)
 
         if spec.widget then
+            child_index = child_index + 1
+            local child_stagger = (parent.stagger_delay or 0) + (child_index - 1) * stagger
             local child_box, child_along, child_fit = spec_box, along, parent_fit
             if transforms[spec.transform] and transforms[spec.transform].turn then
                 -- The child is compiled in its own frame, where the axes are exchanged.
@@ -938,7 +1054,7 @@ local function compile_specs(st, specs, parent, fg, bound, box, alpha, parent_fi
                 child_fit = (parent_fit % 2) * 2 + math.floor(parent_fit / 2)
             end
             node = compile_node(st, spec.widget, parent, fg, child_box, spec, alpha,
-                spec.float and 0 or child_fit, child_along)
+                spec.float and 0 or child_fit, child_along, child_stagger)
             if node and spec.transform then node = transformed(node, spec.transform, parent.widget) end
         else
             node = spec
@@ -1105,6 +1221,10 @@ local function combine(node, opaque_host, host)
         if not fold_fields[key] then return node end
     end
     if size_transition(node) or size_transition(child) then return node end
+    if (node.transition and (node.transition.enter or node.transition.exit))
+            or (child.transition and (child.transition.enter or child.transition.exit)) then
+        return node
+    end
     if node.transition and child.transition then return node end
     local covered = opaque_host and covers_background(node, child)
     if covered and node.transition then return node end
@@ -1226,6 +1346,14 @@ local function combine_image(node)
     return result
 end
 
+local function layout_child_anim(parent_widget)
+    local pf = parent_widget and parent_widget._private and parent_widget._private.animation
+    if type(pf) ~= "table" or type(pf.duration) ~= "number" or pf.duration <= 0 then return nil end
+    if pf.properties ~= nil or pf.enter ~= nil or pf.exit ~= nil then return nil end
+    if animation_policy.names_property(pf) then return nil end
+    return pf.duration, pf.easing, pf.delay
+end
+
 --- The node tree for `widget`, sized as its parent's `spec` decided.
 --
 -- A widget's finished subtree depends on its own state, its offer, its
@@ -1235,16 +1363,38 @@ end
 -- subtree when those inputs are equal, describers and all. The root is
 -- always compiled, since every mark reaches it and the drawable's own
 -- sizing is applied to its node.
-function compile_node(st, widget, parent, fg, offer, spec, alpha, parent_fit, along)
+function compile_node(st, widget, parent, fg, offer, spec, alpha, parent_fit, along,
+        stagger_delay)
     local cache = st.cache
     local item = occurrence(st, widget, parent)
     local entry = cache.entries[item]
 
     item.animation_off = parent.animation_off or widget._private.animation == false
-    alpha = alpha * (widget._private.opacity or 1)
+    item.stagger_delay = stagger_delay or parent.stagger_delay or 0
+    item.layout_dur, item.layout_easing, item.layout_delay = layout_child_anim(parent.widget)
+    -- The entry compares what the parent hands down. describe may replace
+    -- item.fg_anim with the widget's own policy for its children.
+    local inherited_fg = parent.fg_anim
+    item.fg_anim = inherited_fg
+    local field = widget._private.animation
+    local once = st.animation_once[widget]
+    if once == nil then
+        once = require("wibox.widget.base").take_animation(widget) or false
+        st.animation_once[widget] = once
+    end
+    local animates_opacity = animation_policy.has_property(field, once or nil, "opacity", "opacity")
+    if not animates_opacity then
+        alpha = alpha * (widget._private.opacity or 1)
+    end
     if entry and parent.widget and not st.stale[item]
+            and not entry.transition_first
             and entry.fg == fg and entry.alpha == alpha
             and entry.animation_off == item.animation_off
+            and entry.stagger_delay == item.stagger_delay
+            and entry.layout_dur == item.layout_dur
+            and entry.layout_easing == item.layout_easing
+            and entry.layout_delay == item.layout_delay
+            and entry.fg_anim == inherited_fg
             and entry.parent_fit == parent_fit
             and entry.offer.w == offer.w and entry.offer.h == offer.h
             and entry.offer.wsrc == offer.wsrc and entry.offer.hsrc == offer.hsrc
@@ -1347,6 +1497,11 @@ function compile_node(st, widget, parent, fg, offer, spec, alpha, parent_fit, al
         cache.entries[item] = entry
     end
     entry.animation_off = item.animation_off
+    entry.stagger_delay = item.stagger_delay
+    entry.layout_dur, entry.layout_easing, entry.layout_delay =
+        item.layout_dur, item.layout_easing, item.layout_delay
+    entry.fg_anim = inherited_fg
+    entry.transition_first = node.transition and node.transition._first or false
     entry.node, entry.fg, entry.alpha, entry.offer, entry.parent_fit = node, fg, alpha, given, parent_fit
     for _, k in ipairs(spec_keys) do entry.spec[k] = spec[k] end
     finish_children(st, item, building)
@@ -1405,12 +1560,13 @@ end
 -- Enumerate the original placements once, including hidden/refused widgets
 -- that must still invalidate their parent. Cached fragments do not contain
 -- copies of all descendant registrations or image lists.
-local function collect_occurrences(item, widgets, used)
+local function collect_occurrences(item, widgets, by_id, used)
     used[item] = true
+    by_id[item.id] = item.widget
     local list = widgets[item.widget]
     if not list then list = {}; widgets[item.widget] = list end
     list[#list + 1] = item
-    for _, child in ipairs(item.children) do collect_occurrences(child, widgets, used) end
+    for _, child in ipairs(item.children) do collect_occurrences(child, widgets, by_id, used) end
 end
 
 local function collect_leaves(node, leaves)
@@ -1491,7 +1647,7 @@ function clay.compile(self, root, context, width, height, words)
     if no_cache or not cache or cache.context ~= context or cache.width ~= width
             or cache.height ~= height or cache.opaque_host ~= opaque_host then
         cache = { context = context, width = width, height = height,
-            entries = {}, stale = {}, widgets = {}, opaque_host = opaque_host }
+            entries = {}, stale = {}, widgets = {}, by_id = {}, opaque_host = opaque_host }
         self._clay_cache = cache
     end
     local owner = self._clay_occurrence_root
@@ -1524,12 +1680,13 @@ function clay.compile(self, root, context, width, height, words)
         { w = "grow", h = "grow" }, 1, self._attachment_fit and 3 or 0, "w")
     finish_children(st, owner, building)
     if st.membership_changed or not next(cache.widgets) then
-        local widgets, used = {}, {}
-        for _, item in ipairs(owner.children) do collect_occurrences(item, widgets, used) end
+        local widgets, by_id, used = {}, {}, {}
+        for _, item in ipairs(owner.children) do collect_occurrences(item, widgets, by_id, used) end
         for item in pairs(cache.entries) do
             if not used[item] then cache.entries[item] = nil end
         end
         cache.widgets = widgets
+        cache.by_id = by_id
     end
     st.leaves = {}
     -- The widget gets the whole drawin, as the engine gave it. The root is
@@ -1581,6 +1738,7 @@ function clay.compile(self, root, context, width, height, words)
     -- bounds/paint and potentially overflowing content retain their boundary.
     tree = combine(tree, opaque_host, true)
     tree.widgets = cache.widgets
+    tree.by_id = cache.by_id
     tree.compiled, tree.reused = st.compiled, st.reused
     return tree, st.leaves
 end

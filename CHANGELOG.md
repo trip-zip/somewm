@@ -6,6 +6,12 @@ All notable changes to somewm will be documented in this file.
 
 ### Added
 
+- `.animation` takes `easing` (`"ease_out"`, `"ease_in"`, `"ease_in_out"`, `"linear"`, a cubic bezier `{x1, y1, x2, y2}` or a function) and `delay`. `stagger` delays each child of a layout, or each tiled client, a step more than the one before.
+- Clients, wiboxes, widgets and `ui.box` emit `animation::start` and `animation::end` around each change they animate, also when reduced motion makes the change instant.
+- Widgets animate `position`, `fg` and `opacity`, and take `enter` and `exit` effects.
+- `.animation = {duration = 0.2, enter = "fade", exit = "fade"}` works on clients, wiboxes, widgets and `ui.box`.
+- `beautiful.animation_panel_*` and `beautiful.animation_widget_*` set the animation defaults for wiboxes and for widgets.
+- `somewm.animation.reduced_motion` follows the desktop's reduced-motion setting. Assign `true` or `false` to override it.
 - `client.content_background_color` sets the color behind rounded content independently of the border color.
 - `client.content_radius` rounds the window content independently of its frame, with one radius or a table of named corner radii; the cut corners show the border color.
 - `client.shape` takes any `gears.shape` function. The window, its titlebars and its border follow the path, and a click outside it reaches what is below.
@@ -40,6 +46,9 @@ All notable changes to somewm will be documented in this file.
 - A focused window moved to another screen with `c:move_to_screen()` keeps the focus. Before, a window already on that screen took the focus and the moved window was marked urgent.
 - Every key binding that matches a key press or release now runs, the most recently added first. Before, only the first one added ran, so a second binding on the same keys did nothing.
 - Unplugging a monitor repeatedly no longer grows `awful.permissions.saved_tags`. Each removal replaces that output's saved tags.
+- With `beautiful.animation_layout_duration` set and `beautiful.animation_tag_duration` unset, windows appear at full size on a tag switch instead of growing in.
+- A window whose frame animates to a new size is resized when the animation starts or ends, not on every frame.
+- A window that keeps drawing at its old size after a resize is sent the new size again after 250 ms, up to five times.
 - Scrolling, or releasing a button, over a layer surface or an X11 menu no longer fires root or client button bindings.
 - A button binding with the `"Any"` modifier fires once per press, and works on the desktop.
 - A click right after a pointer motion goes to the window under the pointer instead of the window the pointer just left.

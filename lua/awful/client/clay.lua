@@ -123,7 +123,7 @@ end
 -- 1893-1925), so a drawn size past the allocation is cut at it, and the
 -- cut keeps the drawn size out of the frame's length. A freely floating
 -- frame instead fits the drawn size, with no cut and no probe.
-function clay.describe(c, allocation)
+function clay.describe(c, allocation, order)
     local frame = {name = "CLIENT", client = c, dir = "y"}
     for _, key in ipairs(allocation_keys) do frame[key] = allocation[key] end
     local reference
@@ -251,6 +251,8 @@ function clay.describe(c, allocation)
     local now = GLib.get_monotonic_time()
     local trigger, started = "layout", nil
     local focus_started = state and state.focus_started
+    local stagger = order and order > 1 and animation.stagger(c) or 0
+    local extra = stagger > 0 and {stagger_delay = (order - 1) * stagger} or nil
     if not state then
         trigger, started = "appear", now
     elseif state.hidden then
@@ -260,20 +262,24 @@ function clay.describe(c, allocation)
             trigger, started = "maximize", now
         elseif state.floating ~= c.floating then
             trigger, started = "floating", now
-        elseif state.started and (now - state.started) / 1e6 < animation.duration(c, state.trigger) then
-            -- clay.h:4727 reads the duration from the current declaration each frame,
-            -- so a redeclare while the transition runs must not change it.
-            trigger, started = state.trigger, state.started
+        elseif state.started then
+            local active_dur = animation.duration(c, state.trigger)
+            if active_dur > 0 and (now - state.started) / 1e6 < active_dur + animation.delay(c, state.trigger, extra) then
+                -- clay.h:4727 reads the duration from the current declaration each frame,
+                -- so a redeclare while the transition runs must not change it.
+                trigger, started = state.trigger, state.started
+            end
         end
         if state.focused ~= focused then focus_started = now end
     end
     local triggers = trigger
-    if focus_started and (now - focus_started) / 1e6 < animation.duration(c, "focus") then
+    if focus_started and (now - focus_started) / 1e6
+            < animation.duration(c, "focus") + animation.delay(c, "focus", extra) then
         triggers = {trigger, "focus"}
     else
         focus_started = nil
     end
-    frame.transition = animation.word(c, triggers)
+    frame.transition = animation.word(c, triggers, extra)
     if (trigger == "appear" or trigger == "tag") and not (frame.transition and frame.transition.enter) then
         trigger, started = "layout", nil
     end
@@ -287,7 +293,9 @@ function clay.describe(c, allocation)
         if cut then cut.scroll, box.scroll = "both", nil end
     end
     if not path and box ~= frame and frame.transition and type(frame.transition.properties) == "table" then
-        box.transition = {properties = "border_color", duration = frame.transition.duration}
+        -- The border eases on the frame's clock: the same curve and delay.
+        box.transition = {properties = "border_color", duration = frame.transition.duration,
+            easing = frame.transition.easing, delay = frame.transition.delay}
     end
     previous[c] = {maximized = c.maximized, fullscreen = fullscreen, floating = c.floating,
         trigger = trigger, started = started, focused = focused, focus_started = focus_started}

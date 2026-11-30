@@ -52,6 +52,29 @@ luaA_absindex(lua_State *L, int ud)
     return (ud > 0 || ud <= LUA_REGISTRYINDEX) ? ud : lua_gettop(L) + ud + 1;
 }
 
+/** Push the weak table the registry holds under a key, created on first use.
+ * \param L The Lua VM state.
+ * \param key The address that names the table.
+ * \param mode "k" or "v".
+ */
+static inline void
+luaA_registry_weak_table(lua_State *L, const void *key, const char *mode)
+{
+    lua_pushlightuserdata(L, (void *)key);
+    lua_rawget(L, LUA_REGISTRYINDEX);
+    if(!lua_isnil(L, -1))
+        return;
+    lua_pop(L, 1);
+    lua_newtable(L);
+    lua_newtable(L);
+    lua_pushstring(L, mode);
+    lua_setfield(L, -2, "__mode");
+    lua_setmetatable(L, -2);
+    lua_pushlightuserdata(L, (void *)key);
+    lua_pushvalue(L, -2);
+    lua_rawset(L, LUA_REGISTRYINDEX);
+}
+
 static inline int
 luaA_dofunction_error(lua_State *L)
 {

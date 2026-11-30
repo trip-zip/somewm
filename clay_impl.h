@@ -27,8 +27,9 @@ void clay_clip_restore(void);
 void clay_clip_release(void);
 /* Read a non-text element in the current declaration, without solving it. */
 void clay_entrances_first(void);
-void clay_exit_initial(Clay_TransitionCallbackArguments *arguments);
-void *clay_transition_userdata(const Clay_TransitionCallbackArguments *arguments);
+void *clay_transition_record(Clay_TransitionCallbackArguments *arguments, uint32_t *id);
+bool clay_transition_target_box(Clay_ElementId id, Clay_BoundingBox *out);
+size_t clay_active_transitions(uint32_t *ids, size_t cap);
 void clay_reenter(Clay_ElementId id, bool appearing);
 void clay_exit_transition(Clay_ElementId id, Clay_TransitionElementConfig transition);
 bool clay_element_declaration(Clay_ElementId id, Clay_ElementDeclaration *out);
@@ -37,9 +38,6 @@ bool clay_element_declaration(Clay_ElementId id, Clay_ElementDeclaration *out);
 Clay_Dimensions clay_measure_text(Clay_String text, int32_t font);
 /* Borrow the current context's last completed command array for readback. */
 Clay_RenderCommandArray clay_render_commands(void);
-
-/* Whether the current context holds a transition that has not settled. */
-bool clay_transitions_active(void);
 
 /* The solved tree as Clay holds it after Clay_EndLayout, for the dump:
  * roots in the order of the command array, each root's element index, and

@@ -39,6 +39,7 @@
 #include "clay_impl.h"
 #include "declare.h"
 #include "objects/drawable.h"
+#include "objects/node_face.h"
 #include "objects/screen.h"
 #include "render.h"
 #include "render_text.h"
@@ -91,6 +92,33 @@ struct declare_band {
     size_t previous_records_len;
     struct clay_transition_baseline *transition_baselines;
     size_t transition_baselines_len, transition_baselines_cap;
+    struct transition_extra {
+        uint32_t id;
+        uint8_t easing;
+        uint16_t lut_id;
+        float delay;
+        float last_elapsed;
+        float bezier[4];
+        uint64_t owner;
+        uint32_t occurrence;
+        bool opacity_carrier;
+        bool in_motion;
+        bool skip_delay;
+        bool seen;
+    } *transition_extras;
+    size_t transition_extras_len, transition_extras_cap;
+    struct active_transition {
+        uint32_t id;
+        uint64_t owner;
+        uint32_t occurrence;
+    } *active_transitions, *snapped_transitions;
+    size_t active_transitions_len;
+    size_t snapped_transitions_len, snapped_transitions_cap;
+    struct fg_run {
+        const char *base_chars;
+        uint32_t carrier_id;
+    } *fg_runs;
+    size_t fg_runs_len, fg_runs_cap;
     bool transition_budget_warned;
     const char *output_name;
     uint32_t *entrances;
@@ -127,6 +155,12 @@ struct declare_band {
 	 * settled state on the frame after, which is where the next one
 	 * starts from (third_party/clay.h:5068-5073). */
 	bool transitioning;
+	/* What this solve's transitions did: how many only wait out a delay,
+	 * the shortest wait left after the solve in seconds, and whether one
+	 * moved. elapse is the time the solve adds to every transition. */
+	size_t delay_waits;
+	float delay_wait, elapse;
+	bool moving;
 	int64_t declare_us, solve_us, reconcile_us;
 	/* Desktop declarations in order, with parent, sizing and source words.
 	 * Widget roots retain their widget_tree for the dump to walk.
@@ -203,6 +237,8 @@ struct declare_output {
 	 * its frame when it fires. */
 	struct wl_event_source *deadline;
 	bool deadline_armed;
+	/* Wakes the output when the delay every running transition waits on ends. */
+	struct wl_event_source *delay_wake;
 	/* Shared wallpaper source and this output's layout-logical selection. */
 	struct image_entry wallpaper;
 	/* This output's copy of the themed pointer image at its scale, keyed
@@ -242,6 +278,7 @@ static struct {
 /* Longer than a frame period, so a visible output's frame always wins. */
 #define DECLARE_DEADLINE_MS 50
 static int deadline_fire(void *data);
+static int delay_wake_fire(void *data);
 static void inspector_resync(void);
 /* Whether this frame declares the debug panel. Clay declares it above every
  * band this file can name (clay.h:3765, 3890, 3912), so a locked screen
@@ -1077,7 +1114,189 @@ declare_popup(Popup *p, const struct declare_record *parent)
 		Clay__HashStringWithOffset(CLAY_STRING("popup"), (uint32_t)handle, 0), &e);
 }
 
-static bool animations_disabled;
+/* Nothing eases this frame: animation.enabled is false, reduced motion is
+ * on, or a mouse grab runs. animations_grabbed names the grab. */
+static bool animations_disabled, animations_grabbed;
+static struct declare_band *solving_band;
+
+static struct transition_extra *
+transition_extra_find(struct declare_band *band, uint32_t id)
+{
+    if (!band) return NULL;
+    for (size_t i = 0; i < band->transition_extras_len; i++)
+        if (band->transition_extras[i].id == id)
+            return &band->transition_extras[i];
+    return NULL;
+}
+
+/* Records what Clay's config cannot hold for an element. The motion state of
+ * an element declared before is kept. */
+static void
+transition_extra_set(struct declare_band *band, uint32_t id,
+    const struct widget_transition *tr, uint64_t owner, uint32_t occurrence)
+{
+    if (!band || !tr || !tr->enabled) return;
+    struct transition_extra *e = transition_extra_find(band, id);
+    if (!e) {
+        if (band->transition_extras_len == band->transition_extras_cap) {
+            band->transition_extras_cap = band->transition_extras_cap ? band->transition_extras_cap * 2 : 16;
+            p_realloc(&band->transition_extras, band->transition_extras_cap);
+        }
+        e = &band->transition_extras[band->transition_extras_len++];
+        *e = (struct transition_extra){.id = id};
+    }
+    e->easing = tr->easing;
+    e->lut_id = tr->lut_id;
+    e->delay = tr->delay;
+    memcpy(e->bezier, tr->bezier, sizeof(e->bezier));
+    e->owner = owner;
+    e->occurrence = occurrence;
+    e->opacity_carrier = tr->opacity_transition
+        || (occurrence != 0 && (tr->properties & CLAY_TRANSITION_PROPERTY_OVERLAY_COLOR));
+    e->seen = true;
+}
+
+static const struct active_transition *
+active_transition_find(const struct active_transition *list, size_t len, uint32_t id)
+{
+    for (size_t i = 0; i < len; i++)
+        if (list[i].id == id)
+            return &list[i];
+    return NULL;
+}
+
+/* One object may run several elements, and it emits one start and one end. */
+static bool
+active_object_find(const struct active_transition *list, size_t len, const struct active_transition *t)
+{
+    for (size_t i = 0; i < len; i++)
+        if (list[i].owner == t->owner && list[i].occurrence == t->occurrence)
+            return true;
+    return false;
+}
+
+/* A change that begins and finishes inside one solve never shows in Clay's
+ * active records. Record it so the frame still emits its two signals. */
+static void
+snapped_transition_record(struct declare_band *band, const struct transition_extra *extra)
+{
+    struct active_transition snapped = {extra->id, extra->owner, extra->occurrence};
+    if (active_transition_find(band->active_transitions, band->active_transitions_len, extra->id)
+            || active_object_find(band->snapped_transitions, band->snapped_transitions_len, &snapped))
+        return;
+    if (band->snapped_transitions_len == band->snapped_transitions_cap) {
+        band->snapped_transitions_cap = band->snapped_transitions_cap ? band->snapped_transitions_cap * 2 : 16;
+        p_realloc(&band->snapped_transitions, band->snapped_transitions_cap);
+    }
+    band->snapped_transitions[band->snapped_transitions_len++] = snapped;
+}
+
+static void
+fg_run_record(struct declare_band *band, const char *base_chars, uint32_t carrier_id)
+{
+    if (!band || !base_chars || !carrier_id) return;
+    if (band->fg_runs_len == band->fg_runs_cap) {
+        band->fg_runs_cap = band->fg_runs_cap ? band->fg_runs_cap * 2 : 16;
+        p_realloc(&band->fg_runs, band->fg_runs_cap);
+    }
+    band->fg_runs[band->fg_runs_len++] = (struct fg_run){base_chars, carrier_id};
+}
+
+static uint32_t
+fg_carrier_for_run(const struct declare_band *band, const char *base_chars)
+{
+    if (!band || !base_chars) return 0;
+    for (size_t i = 0; i < band->fg_runs_len; i++)
+        if (band->fg_runs[i].base_chars == base_chars)
+            return band->fg_runs[i].carrier_id;
+    return 0;
+}
+
+static float
+bezier_sample(float p1, float p2, float u)
+{
+    float a = 3.0f * p1 - 3.0f * p2 + 1.0f;
+    float b = 3.0f * p2 - 6.0f * p1;
+    float c = 3.0f * p1;
+    return ((a * u + b) * u + c) * u;
+}
+
+static float
+bezier_slope(float p1, float p2, float u)
+{
+    float a = 3.0f * p1 - 3.0f * p2 + 1.0f;
+    float b = 3.0f * p2 - 6.0f * p1;
+    float c = 3.0f * p1;
+    return (3.0f * a * u + 2.0f * b) * u + c;
+}
+
+static float
+bezier_eval(float x1, float y1, float x2, float y2, float t)
+{
+    float u = t;
+    for (int i = 0; i < 8; i++) {
+        float x = bezier_sample(x1, x2, u) - t;
+        if (fabsf(x) < 1e-5f) return bezier_sample(y1, y2, u);
+        float d = bezier_slope(x1, x2, u);
+        if (fabsf(d) < 1e-6f) break;
+        float next = u - x / d;
+        if (next < 0.0f || next > 1.0f) break;
+        u = next;
+    }
+    float lo = 0.0f, hi = 1.0f;
+    u = t;
+    for (int i = 0; i < 20; i++) {
+        float x = bezier_sample(x1, x2, u);
+        if (fabsf(x - t) < 1e-5f) break;
+        if (x < t) lo = u;
+        else hi = u;
+        u = 0.5f * (lo + hi);
+    }
+    return bezier_sample(y1, y2, u);
+}
+
+static float
+easing_eval(const struct transition_extra *extra, float t)
+{
+    if (t <= 0.0f) return 0.0f;
+    if (t >= 1.0f) return 1.0f;
+    uint8_t mode = extra ? extra->easing : WIDGET_EASING_EASE_OUT;
+    switch (mode) {
+    case WIDGET_EASING_LINEAR:
+        return t;
+    case WIDGET_EASING_EASE_IN:
+        return t * t * t;
+    case WIDGET_EASING_EASE_IN_OUT:
+        if (t < 0.5f) return 4.0f * t * t * t;
+        {
+            float v = -2.0f * t + 2.0f;
+            return 1.0f - (v * v * v) * 0.5f;
+        }
+    case WIDGET_EASING_BEZIER:
+        return bezier_eval(extra->bezier[0], extra->bezier[1],
+            extra->bezier[2], extra->bezier[3], t);
+    case WIDGET_EASING_LUT: {
+        const float *lut = widget_easing_lut_get(extra->lut_id);
+        if (!lut) break;
+        float pos = t * (float)(WIDGET_EASING_LUT_SIZE - 1);
+        int idx = (int)pos;
+        if (idx >= WIDGET_EASING_LUT_SIZE - 1) return lut[WIDGET_EASING_LUT_SIZE - 1];
+        float frac = pos - (float)idx;
+        return lut[idx] + (lut[idx + 1] - lut[idx]) * frac;
+    }
+    case WIDGET_EASING_EASE_OUT:
+    default:
+        break;
+    }
+    float inv = 1.0f - t;
+    return 1.0f - inv * inv * inv;
+}
+
+static float
+clampf(float v, float lo, float hi)
+{
+    return v < lo ? lo : v > hi ? hi : v;
+}
 
 static bool animation_owner_disabled(void *userdata)
 {
@@ -1101,19 +1320,99 @@ static bool animation_owner_disabled(void *userdata)
     return disabled;
 }
 
-static bool
-transition_ease_out(Clay_TransitionCallbackArguments arguments)
+static float
+lerp_f(float a, float b, float mix)
 {
-    clay_exit_initial(&arguments);
-    if (animations_disabled || animation_owner_disabled(clay_transition_userdata(&arguments))) {
-        arguments.duration = 0;
-    }
-	bool complete = Clay_EaseOut(arguments);
-	Clay_BoundingBox *box = &arguments.current->boundingBox;
+    return a + (b - a) * mix;
+}
 
-	*box = (Clay_BoundingBox) { roundf(box->x), roundf(box->y),
-		roundf(box->width), roundf(box->height) };
-	return complete;
+static Clay_Color
+lerp_color(Clay_Color a, Clay_Color b, float mix)
+{
+    return (Clay_Color){
+        .r = clampf(lerp_f(a.r, b.r, mix), 0.0f, 255.0f),
+        .g = clampf(lerp_f(a.g, b.g, mix), 0.0f, 255.0f),
+        .b = clampf(lerp_f(a.b, b.b, mix), 0.0f, 255.0f),
+        .a = clampf(lerp_f(a.a, b.a, mix), 0.0f, 255.0f),
+    };
+}
+
+/* Clay's handler for every transition: it advances one element by its own
+ * curve, delay and snap rules. */
+static bool
+transition_step(Clay_TransitionCallbackArguments arguments)
+{
+    uint32_t id;
+    void *userdata = clay_transition_record(&arguments, &id);
+    struct transition_extra *extra = transition_extra_find(solving_band, id);
+    float delay = extra ? extra->delay : 0.0f;
+    float duration = fmaxf(0.0f, arguments.duration - delay);
+    /* Motion is off for a change the policy gives a duration. A property
+     * change during a grab arrives every frame and animation = false is an
+     * opt-out: neither reports. */
+    bool dragging = animations_grabbed && arguments.transitionState == CLAY_TRANSITION_STATE_TRANSITIONING;
+    bool report = extra && animations_disabled && !dragging && duration > 0.0f;
+    /* The owner's policy is a Lua read, skipped when it decides nothing. */
+    bool owner_disabled = (!animations_disabled || report) && animation_owner_disabled(userdata);
+    bool snap = animations_disabled || owner_disabled;
+    if (report && !owner_disabled)
+        snapped_transition_record(solving_band, extra);
+    if (extra && extra->in_motion && arguments.elapsedTime < extra->last_elapsed)
+        extra->skip_delay = true;
+    float effective_delay = (extra && extra->skip_delay) ? 0.0f : delay;
+    if (extra) extra->last_elapsed = arguments.elapsedTime;
+    float raw_t;
+    bool complete;
+    if (snap || duration <= 0.0f) {
+        raw_t = 1.0f;
+        complete = true;
+    } else if (arguments.elapsedTime < effective_delay) {
+        raw_t = 0.0f;
+        complete = false;
+        /* Clay adds the frame's time after this call (clay.h:4732). */
+        if (solving_band) {
+            solving_band->delay_waits++;
+            solving_band->delay_wait = fminf(solving_band->delay_wait,
+                effective_delay - arguments.elapsedTime - solving_band->elapse);
+        }
+    } else {
+        if (extra) extra->in_motion = true;
+        raw_t = fminf((arguments.elapsedTime - effective_delay) / duration, 1.0f);
+        complete = raw_t >= 1.0f;
+        if (solving_band) solving_band->moving = true;
+    }
+    float mix = easing_eval(extra, raw_t);
+    Clay_TransitionProperty props = arguments.properties;
+    Clay_BoundingBox *box = &arguments.current->boundingBox;
+    if (props & CLAY_TRANSITION_PROPERTY_X)
+        box->x = roundf(lerp_f(arguments.initial.boundingBox.x, arguments.target.boundingBox.x, mix));
+    if (props & CLAY_TRANSITION_PROPERTY_Y)
+        box->y = roundf(lerp_f(arguments.initial.boundingBox.y, arguments.target.boundingBox.y, mix));
+    if (props & CLAY_TRANSITION_PROPERTY_WIDTH)
+        box->width = fmaxf(0.0f, roundf(lerp_f(arguments.initial.boundingBox.width, arguments.target.boundingBox.width, mix)));
+    if (props & CLAY_TRANSITION_PROPERTY_HEIGHT)
+        box->height = fmaxf(0.0f, roundf(lerp_f(arguments.initial.boundingBox.height, arguments.target.boundingBox.height, mix)));
+    if (props & CLAY_TRANSITION_PROPERTY_BACKGROUND_COLOR)
+        arguments.current->backgroundColor = lerp_color(arguments.initial.backgroundColor, arguments.target.backgroundColor, mix);
+    if (props & CLAY_TRANSITION_PROPERTY_OVERLAY_COLOR) {
+        float a = clampf(lerp_f(arguments.initial.overlayColor.a, arguments.target.overlayColor.a, mix), 0.0f, 1.0f);
+        float r = clampf(lerp_f(arguments.initial.overlayColor.r, arguments.target.overlayColor.r, mix), 0.0f, a);
+        float g = clampf(lerp_f(arguments.initial.overlayColor.g, arguments.target.overlayColor.g, mix), 0.0f, a);
+        float b = clampf(lerp_f(arguments.initial.overlayColor.b, arguments.target.overlayColor.b, mix), 0.0f, 5.0f * a);
+        arguments.current->overlayColor = (Clay_Color){.r = r, .g = g, .b = b, .a = a};
+    }
+    if (props & CLAY_TRANSITION_PROPERTY_BORDER_COLOR)
+        arguments.current->borderColor = lerp_color(arguments.initial.borderColor, arguments.target.borderColor, mix);
+    if (props & CLAY_TRANSITION_PROPERTY_BORDER_WIDTH) {
+        arguments.current->borderWidth = (Clay_BorderWidth){
+            .left = (uint16_t)fmaxf(0.0f, lerp_f(arguments.initial.borderWidth.left, arguments.target.borderWidth.left, mix)),
+            .right = (uint16_t)fmaxf(0.0f, lerp_f(arguments.initial.borderWidth.right, arguments.target.borderWidth.right, mix)),
+            .top = (uint16_t)fmaxf(0.0f, lerp_f(arguments.initial.borderWidth.top, arguments.target.borderWidth.top, mix)),
+            .bottom = (uint16_t)fmaxf(0.0f, lerp_f(arguments.initial.borderWidth.bottom, arguments.target.borderWidth.bottom, mix)),
+            .betweenChildren = (uint16_t)fmaxf(0.0f, lerp_f(arguments.initial.borderWidth.betweenChildren, arguments.target.borderWidth.betweenChildren, mix)),
+        };
+    }
+    return complete;
 }
 
 static Clay_TransitionData
@@ -1192,17 +1491,43 @@ transition_effects(transition_state_fn state)
     return 0;
 }
 
+static Clay_TransitionData
+transition_enter_snapped(Clay_TransitionData state, Clay_TransitionProperty properties)
+{
+    (void)properties;
+    return state;
+}
+
 static Clay_TransitionElementConfig
 transition_config(const struct widget_transition *n)
 {
+    uint16_t exit_state = n->exit_state ? n->exit_state : n->tag_exit;
+    float exit_dur = n->exit_state ? n->exit_duration : n->tag_duration;
+    transition_state_fn enter = n->duration > 0 ? transition_state(n->enter_state) : NULL;
+    /* With motion off Clay still enters the element, so its signals fire,
+     * and the first frame already shows the target. */
+    if (enter && animations_disabled) enter = transition_enter_snapped;
     return (Clay_TransitionElementConfig) {
-        .handler = transition_ease_out, .duration = n->duration,
+        .handler = transition_step,
+        .duration = n->duration > 0 ? n->delay + n->duration : 0,
         .properties = n->properties,
         .interactionHandling = CLAY_TRANSITION_ALLOW_INTERACTIONS_WHILE_TRANSITIONING_POSITION,
-        .enter = {.setInitialState = transition_state(n->enter_state)},
-        .exit = {.setFinalState = transition_state(n->exit_state ? n->exit_state : n->tag_exit),
+        .enter = {.setInitialState = enter},
+        .exit = {.setFinalState = exit_dur > 0 ? transition_state(exit_state) : NULL,
             .siblingOrdering = n->exit_order},
     };
+}
+
+/* An element's transition: Clay's config, and under the element's id what
+ * the config cannot hold. Every site declares through this one call, so the
+ * handler never reads one object's curve against another's config. */
+static Clay_TransitionElementConfig
+transition_declare(struct declare_band *band, uint32_t id,
+    const struct widget_transition *tr, uint64_t owner, uint32_t occurrence)
+{
+    if (!tr->enabled) return (Clay_TransitionElementConfig){0};
+    transition_extra_set(band, id, tr, owner, occurrence);
+    return transition_config(tr);
 }
 
 static bool
@@ -1603,13 +1928,19 @@ widget_node_decl(const struct widget_node *n, int16_t z,
             && (n->transition.properties & CLAY_TRANSITION_PROPERTY_BORDER_COLOR)) {
         e.border.color = clay_color(n->stroke);
     }
+    if (n->transition.enabled && n->transition.fg_transition) {
+        e.border.color = clay_color(n->fg);
+    }
+    if (n->transition.enabled && n->transition.opacity_transition) {
+        float inv = 1.0f - clampf(n->opacity, 0.0f, 1.0f);
+        e.overlayColor = (Clay_Color){0.0f, inv, 0.0f, inv};
+    }
 	if (n->scroll || n->cut) {
 		e.clip = (Clay_ClipElementConfig) {
 			.horizontal = (n->scroll | n->cut) & 1,
 			.vertical = (n->scroll | n->cut) & 2,
 		};
 	}
-	if (n->transition.enabled) e.transition = transition_config(&n->transition);
 	if (n->floating) {
 		/* A widget float: off the flow, attached to its parent, in the
 		 * drawin's band (a floating element is its own tree root, sorted
@@ -1638,6 +1969,8 @@ widget_subtree_end(const struct widget_tree *d, size_t i)
 /* Set while a frame that holds a configure probe declares its chrome: the
  * surface leaf in it sends no configure (render.h RENDER_PROBED_TAG). */
 static bool composite_probed;
+/* The composite's frame eases its size. */
+static bool composite_sized;
 static unsigned composite_clip_scope;
 
 /* A node of a client composite as lua/awful/client/clay.lua describes it.
@@ -1704,10 +2037,17 @@ declare_composite(const struct widget_host *host, size_t i, int16_t z,
 		e.cornerRadius = (Clay_CornerRadius) { .topLeft = n->radii[0],
 			.topRight = n->radii[1], .bottomRight = n->radii[2], .bottomLeft = n->radii[3] };
 		e.userData = userdata_clip(leaf_userdata(handle, opacity), 0, clip);
+		/* The leaf that sends configures keeps a transition record that
+		 * eases nothing. Clay stores in it the box solved before the
+		 * frame's transition moved it: the size the client is heading for
+		 * (animation_constraints). */
+		if (composite_sized && (n->probe || !composite_probed))
+			e.transition = (Clay_TransitionElementConfig){.handler = transition_step};
 		declare_leaf(name, n->surface, n->src[0], n->src[1], id, &e);
 		return i + 1;
 	}
 	e = widget_node_decl(n, z, userdata_clip(leaf_userdata(handle, opacity), 0, clip));
+	e.transition = transition_declare(recording, id.id, &n->transition, handle, 0);
 	native_open(id);
 	native_configure(&e);
 	record_open(name, handle, id, &e, n->src[0], n->src[1], NULL);
@@ -1759,9 +2099,20 @@ declare_client_frame(const struct widget_host *host, size_t i, int16_t z,
 	if (opacity < 0)
 		opacity = c->node->words.opacity >= 0 ? c->node->words.opacity : 1.0f;
 	bool clamp = client_clamps_to_monitor(c);
-    e->transition.enter.trigger = CLAY_TRANSITION_ENTER_TRIGGER_ON_FIRST_PARENT_FRAME;
 	const char *name = n->name ? n->name : "-";
+	/* A frame holding a chrome leaves the client's id to the chrome. */
+	bool holds_chrome = frame_holds_chrome(d, i);
+	Clay_ElementId id = holds_chrome
+		? Clay__HashStringWithOffset((Clay_String) {
+			.isStaticallyAllocated = true, .length = (int32_t)strlen(name), .chars = name,
+		}, (uint32_t)n->client, 0)
+		: Clay__HashStringWithOffset(CLAY_STRING("client"), (uint32_t)n->client, 0);
+	e->transition = transition_declare(recording, id.id, &n->transition, n->client, 0);
+    e->transition.enter.trigger = CLAY_TRANSITION_ENTER_TRIGGER_ON_FIRST_PARENT_FRAME;
     unsigned inherited = composite_clip_scope;
+    bool sized = composite_sized;
+    composite_sized = sized || (e->transition.handler && (e->transition.properties
+        & (CLAY_TRANSITION_PROPERTY_WIDTH | CLAY_TRANSITION_PROPERTY_HEIGHT)));
     unsigned by = inherited ? inherited : clamp ? RENDER_CLIP_BOUNDS : 0;
     bool shaped = n->shape || n->radius > 0;
     if (n->shape) {
@@ -1775,10 +2126,8 @@ declare_client_frame(const struct widget_host *host, size_t i, int16_t z,
     e->userData = userdata_clip(leaf_userdata(n->client, opacity),
         shaped ? n->clip_opens : 0, by);
 
-	if (frame_holds_chrome(d, i)) {
-		Clay_ElementId frame = Clay__HashStringWithOffset((Clay_String) {
-			.isStaticallyAllocated = true, .length = (int32_t)strlen(name), .chars = name,
-		}, (uint32_t)n->client, 0);
+	if (holds_chrome) {
+		Clay_ElementId frame = id;
 		const struct widget_node *cut = &d->nodes[i + 1];
 		const char *cut_name = cut->name ? cut->name : "-";
 		Clay_ElementId cut_id = Clay__HashStringWithOffset((Clay_String) {
@@ -1805,10 +2154,9 @@ declare_client_frame(const struct widget_host *host, size_t i, int16_t z,
 		declare_composite(host, widget_subtree_end(d, i + 1), z, n->client, opacity, clamp, ids);
 		native_close();
         composite_clip_scope = inherited;
+        composite_sized = sized;
 		return;
 	}
-	Clay_ElementId id = Clay__HashStringWithOffset(CLAY_STRING("client"),
-		(uint32_t)n->client, 0);
 	ids[i] = id.id;
 	native_open(id);
     native_configure(e);
@@ -1833,6 +2181,7 @@ declare_client_frame(const struct widget_host *host, size_t i, int16_t z,
 		next = declare_composite(host, next, z, n->client, opacity, clamp, ids);
 	native_close();
     composite_clip_scope = inherited;
+    composite_sized = sized;
 }
 
 /* A layout's client composite (spec D190). In flow in the normal layer the
@@ -1914,7 +2263,7 @@ declare_layout_client(const struct widget_host *host, size_t i, Clay_ElementDecl
 static size_t
 declare_widget_subtree(const struct widget_host *host, size_t i, Clay_ElementId id, int16_t z,
 	void *userdata, size_t *leaf, const Clay_ElementDeclaration *root_decl, uint32_t *ids,
-	Clay_ElementId scroll_id, uint8_t scroll_axis)
+	Clay_ElementId scroll_id, uint8_t scroll_axis, uint32_t fg_carrier, const float *fg_carrier_rgba)
 {
 	struct widget_tree *d = host->tree;
     if (recording && recording->exhausted) return widget_subtree_end(d, i);
@@ -1933,6 +2282,9 @@ declare_widget_subtree(const struct widget_host *host, size_t i, Clay_ElementId 
 	 * clips like its siblings and a pointer over the glyphs is the
 	 * drawin's. */
 	if (n->text) {
+		if (fg_carrier && fg_carrier_rgba
+				&& !memcmp(n->fg, fg_carrier_rgba, sizeof(n->fg)))
+			fg_run_record(recording, d->text + n->text_off, fg_carrier);
 		Clay_TextElementConfig cfg = {
 			.userData = (void *)((uintptr_t)word
 				| (n->ellipsize ? RENDER_TEXT_ELLIPSIZE : 0)),
@@ -2001,8 +2353,19 @@ declare_widget_subtree(const struct widget_host *host, size_t i, Clay_ElementId 
         enum declare_kind kind = 0;
         drawin_t *owner = declare_handle_get(declare_userdata_handle(userdata), &kind);
         screen_box = kind == DECLARE_KIND_DRAWIN && owner && owner->node && owner->node->ui_box;
-        if (screen_box && n->transition.enabled)
+    }
+    /* A root declared by its holder keeps the transition the holder gave it. */
+    bool own = n->transition.enabled && !(root_decl && root_decl->transition.handler);
+    if (own) {
+        uint64_t owner = userdata ? declare_userdata_handle(userdata) : 0;
+        uint32_t occ = (i == 0 && screen_box) ? 0
+            : n->transition.occurrence ? n->transition.occurrence : n->occurrence;
+        e.transition = transition_declare(recording, id.id, &n->transition, owner, occ);
+        if (screen_box)
             e.transition.enter.trigger = CLAY_TRANSITION_ENTER_TRIGGER_ON_FIRST_PARENT_FRAME;
+        /* The holder recorded this root before the exit was on it. */
+        if (root_decl && e.transition.exit.setFinalState)
+            hold_exit_owner(recording, owner);
     }
     /* A passthrough drawin's root and floating descendants must let Clay
      * reach the drawable below it, just as render_hit does. */
@@ -2082,6 +2445,10 @@ declare_widget_subtree(const struct widget_host *host, size_t i, Clay_ElementId 
 			declare_output_mark_dirty(host->m->declare);
 		}
 	}
+	if (own && n->transition.fg_transition) {
+		fg_carrier = id.id;
+		fg_carrier_rgba = n->fg;
+	}
 	if (n->cut) {
 		recording->cut_pending = true;
 		native_configure(&e);
@@ -2120,7 +2487,7 @@ declare_widget_subtree(const struct widget_host *host, size_t i, Clay_ElementId 
 	for (uint16_t k = 0; k < n->children; k++)
 		next = declare_widget_subtree(host, next,
 			widget_child_id(d, next, id, k), z, userdata, leaf, NULL, ids,
-			scroll_id, scroll_axis);
+			scroll_id, scroll_axis, fg_carrier, fg_carrier_rgba);
 	native_close();
 	return next;
 }
@@ -2153,7 +2520,7 @@ declare_widget_tree_at(const struct widget_host *host, Clay_ElementId id, int16_
 	host->tree->output_fill = false;
 	widget_host_bind(host, id);
 	declare_widget_subtree(host, 0, id, z, userdata, &leaf, root_decl, host->tree->ids,
-		(Clay_ElementId) {0}, 0);
+		(Clay_ElementId) {0}, 0, 0, NULL);
 }
 
 static void
@@ -2249,7 +2616,7 @@ declare_widget_frame(drawin_t *d, struct widget_host *host, Clay_ElementId id,
     if (d->animation.enabled) {
         /* A caller whose holder exits with the slot keeps its exit trigger. */
         Clay_TransitionExitTriggerType exit_trigger = slot->transition.exit.trigger;
-        slot->transition = transition_config(&d->animation);
+        slot->transition = transition_declare(recording, id.id, &d->animation, handle, 0);
         slot->transition.enter.trigger = CLAY_TRANSITION_ENTER_TRIGGER_ON_FIRST_PARENT_FRAME;
         slot->transition.exit.trigger = exit_trigger;
     }
@@ -2324,6 +2691,20 @@ animation_constraints(struct render_state *render, int32_t index, Clay_BoundingB
             Clay_ElementData data = Clay_GetElementData((Clay_ElementId){.id = view.id});
             if (data.found) render_constraint(render, owner, data.boundingBox, true);
         }
+        /* The leaf that sends configures eases nothing, and its record holds
+         * the box Clay solved before the frame's transition moved it. While
+         * that differs from the box drawn, the client is heading for it. */
+        Clay_BoundingBox target;
+        if (kind == DECLARE_KIND_CLIENT && !transition->properties && !view.exiting
+                && clay_transition_target_box((Clay_ElementId){.id = view.id}, &target)) {
+            Clay_ElementData data = Clay_GetElementData((Clay_ElementId){.id = view.id});
+            /* transition_step rounds the frame it draws, so the leaf settles
+             * on the rounded size. Clay keeps the target unrounded. */
+            int width = (int)roundf(target.width), height = (int)roundf(target.height);
+            if (data.found && width > 0 && height > 0 && (width != (int)roundf(data.boundingBox.width)
+                    || height != (int)roundf(data.boundingBox.height)))
+                render_client_target(render, owner, width, height);
+        }
     }
     for (uint16_t i = 0; i < view.children_len; i++)
         animation_constraints(render, view.children[i], bounds);
@@ -2362,11 +2743,10 @@ declare_drawin(drawin_t *d, Monitor *m, int16_t z)
 	host.fit[1] = root->sizing[1] == WIDGET_SIZING_FIT;
 	if (host.fit[0]) frame.layout.sizing.width = CLAY_SIZING_FIT(0);
 	if (host.fit[1]) frame.layout.sizing.height = CLAY_SIZING_FIT(0);
+	Clay_ElementId frame_id = Clay__HashStringWithOffset(CLAY_STRING("WIBOX"), id, 0);
     if (d->animation.enabled) {
-        frame.transition = transition_config(&d->animation);
+        frame.transition = transition_declare(recording, frame_id.id, &d->animation, handle, 0);
         frame.transition.enter.trigger = CLAY_TRANSITION_ENTER_TRIGGER_ON_FIRST_PARENT_FRAME;
-    }
-    if (d->animation.enabled) {
         frame.userData = leaf_userdata(handle,
             frame.transition.properties & CLAY_TRANSITION_PROPERTY_OVERLAY_COLOR ? opacity : 1.0f);
     }
@@ -2388,7 +2768,6 @@ declare_drawin(drawin_t *d, Monitor *m, int16_t z)
 	host.flow = true;
 	host.told[0] = d->width;
 	host.told[1] = d->height;
-	Clay_ElementId frame_id = Clay__HashStringWithOffset(CLAY_STRING("WIBOX"), id, 0);
 	native_open(frame_id);
     native_configure(&frame);
 	root_entrance(frame_id, &frame);
@@ -3229,7 +3608,7 @@ declare_workarea(Monitor *m)
     root.layout.sizing = (Clay_Sizing) { CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0) };
     tree->root_id = id.id;
     declare_widget_subtree(&host, 0, id, 0, NULL, &leaf, &root, tree->ids,
-        (Clay_ElementId) {0}, 0);
+        (Clay_ElementId) {0}, 0, 0, NULL);
 }
 
 /* Edge bars and native tile runs use the active screen's own allocation. */
@@ -4188,6 +4567,10 @@ declare_band_wipe(struct declare_band *band)
     free(band->exit_owners);
     free(band->entrances);
     free(band->transition_baselines);
+    free(band->transition_extras);
+    free(band->active_transitions);
+    free(band->snapped_transitions);
+    free(band->fg_runs);
 	render_destroy(band->render, &client_hooks);
 	free(band->arena);
 	band->arena_bytes = 0;
@@ -4240,6 +4623,8 @@ declare_output_create(struct wlr_output *wlr_output)
 	dout->wlr_output = wlr_output;
 	dout->deadline = wl_event_loop_add_timer(
 		wl_display_get_event_loop(some_get_display()), deadline_fire, dout);
+	dout->delay_wake = wl_event_loop_add_timer(
+		wl_display_get_event_loop(some_get_display()), delay_wake_fire, dout);
 
 	declare_band_init(&dout->band, wlr_output);
 	dout->dirty = true;
@@ -4251,6 +4636,7 @@ void
 declare_output_destroy(struct declare_output *dout)
 {
 	wl_event_source_remove(dout->deadline);
+	wl_event_source_remove(dout->delay_wake);
 	if (insp.over == dout)
 		insp.over = NULL;
 	if (dout->inspecting) {
@@ -4358,6 +4744,13 @@ deadline_fire(void *data)
 	return 0;
 }
 
+static int
+delay_wake_fire(void *data)
+{
+	declare_output_mark_dirty(data);
+	return 0;
+}
+
 void
 declare_mark_all_dirty(void)
 {
@@ -4381,6 +4774,9 @@ static bool native_try(struct native_pass *pass)
     struct declare_band *band = pass->band;
     record_begin(band);
     band->output_name = pass->m->declare->wlr_output->name;
+    band->fg_runs_len = 0;
+    for (size_t i = 0; i < band->transition_extras_len; i++)
+        band->transition_extras[i].seen = false;
     clay_clips_begin(band->inspector_authored, Clay_IsDebugModeEnabled());
     band->transition_baselines_len = clay_transition_snapshot(&band->transition_baselines, &band->transition_baselines_cap);
     declare_begin_layout();
@@ -4413,7 +4809,13 @@ static bool native_try(struct native_pass *pass)
     } else band->inspector_authored = 0;
     band->inspector_solving = Clay_IsDebugModeEnabled();
     clay_entrances_first();
+    solving_band = band;
+    band->delay_waits = 0;
+    band->delay_wait = INFINITY;
+    band->elapse = pass->elapse;
+    band->moving = false;
     *pass->commands = Clay_EndLayout(pass->elapse);
+    solving_band = NULL;
     /* A new entrance starts on this frame, regardless of the band's prior frame interval. */
     for (size_t i = 0; i < band->entrances_len; i++)
         clay_reenter((Clay_ElementId){.id = band->entrances[i]}, false);
@@ -4429,6 +4831,104 @@ static bool shares_payload(struct widget_tree *tree, struct declared_host *hosts
 	for (size_t i = 0; i < length; i++)
 		if (tree->storage == hosts[i].view->storage) return true;
 	return false;
+}
+
+static void
+emit_transition_signal(lua_State *L, uint64_t owner, uint32_t occurrence, const char *signal)
+{
+    enum declare_kind kind = 0;
+    void *obj = owner ? declare_handle_get(owner, &kind) : NULL;
+    if (!obj) return;
+    drawin_t *d = kind == DECLARE_KIND_DRAWIN ? obj : NULL;
+    bool box = d && d->node && d->node->ui_box;
+    int top = lua_gettop(L);
+    if (occurrence && !box) {
+        /* A widget. Its drawable finds the object for the occurrence. */
+        drawable_t *drawable = d ? d->drawable : kind == DECLARE_KIND_TITLEBAR ? obj : NULL;
+        if (drawable) drawable_push(L, drawable);
+        if (drawable && !lua_isnil(L, -1)) {
+            lua_pushinteger(L, (lua_Integer)occurrence);
+            lua_pushstring(L, signal);
+            luaA_object_emit_signal(L, -3, "clay::_widget_animation", 2);
+        }
+    } else {
+        if (box) {
+            struct node *bn = occurrence ? node_by_id(occurrence) : d->node;
+            if (bn && bn->ui_box) node_face_push(L, bn);
+        } else if (d) {
+            drawin_push_weak(L, d);
+        } else if (kind == DECLARE_KIND_CLIENT) {
+            luaA_object_push(L, obj);
+        }
+        if (lua_gettop(L) > top && lua_isuserdata(L, -1))
+            luaA_object_emit_signal(L, -1, signal, 0);
+    }
+    lua_settop(L, top);
+}
+
+/* next_len is the count of Clay's active records after the solve. */
+static void
+transition_signals_emit(struct declare_band *band, size_t next_len)
+{
+    struct active_transition *prev = band->active_transitions;
+    size_t prev_len = band->active_transitions_len;
+    /* An idle frame allocates nothing. */
+    uint32_t *ids = next_len ? p_new(uint32_t, next_len) : NULL;
+    struct active_transition *next = next_len ? p_new(struct active_transition, next_len) : NULL;
+    clay_active_transitions(ids, next_len);
+    for (size_t i = 0; i < next_len; i++) {
+        const struct transition_extra *ex = transition_extra_find(band, ids[i]);
+        const struct active_transition *was = ex ? NULL : active_transition_find(prev, prev_len, ids[i]);
+        next[i] = (struct active_transition){ids[i],
+            ex ? ex->owner : was ? was->owner : 0,
+            ex ? ex->occurrence : was ? was->occurrence : 0};
+    }
+    free(ids);
+
+    /* The events are copied out before any handler runs: a handler may start
+     * another frame, which replaces the lists. */
+    struct active_transition *events = next_len + prev_len
+        ? p_new(struct active_transition, next_len + prev_len) : NULL;
+    size_t started_len = 0, ended_len = 0;
+    for (size_t i = 0; i < next_len; i++) {
+        if (!active_object_find(prev, prev_len, &next[i])
+                && !active_object_find(events, started_len, &next[i]))
+            events[started_len++] = next[i];
+    }
+    struct active_transition *ended = events + started_len;
+    for (size_t i = 0; i < prev_len; i++) {
+        if (!active_object_find(next, next_len, &prev[i])
+                && !active_object_find(ended, ended_len, &prev[i]))
+            ended[ended_len++] = prev[i];
+    }
+    free(prev);
+    band->active_transitions = next;
+    band->active_transitions_len = next_len;
+
+    /* Prune extras that were neither declared this frame nor still transitioning.
+     * Clear in_motion/skip_delay on idle extras so the next fresh transition honors delay again. */
+    for (size_t i = 0; i < band->transition_extras_len; ) {
+        bool active = active_transition_find(next, next_len, band->transition_extras[i].id) != NULL;
+        if (!active) {
+            band->transition_extras[i].in_motion = false;
+            band->transition_extras[i].skip_delay = false;
+            band->transition_extras[i].last_elapsed = 0.0f;
+        }
+        if (band->transition_extras[i].seen || active) i++;
+        else band->transition_extras[i] = band->transition_extras[--band->transition_extras_len];
+    }
+
+    for (size_t i = 0; i < started_len; i++)
+        emit_transition_signal(globalconf_L, events[i].owner, events[i].occurrence, "animation::start");
+    for (size_t i = 0; i < ended_len; i++)
+        emit_transition_signal(globalconf_L, ended[i].owner, ended[i].occurrence, "animation::end");
+    free(events);
+    /* Popped one at a time: a signal handler may not leave the list as it was. */
+    while (band->snapped_transitions_len) {
+        struct active_transition snapped = band->snapped_transitions[--band->snapped_transitions_len];
+        emit_transition_signal(globalconf_L, snapped.owner, snapped.occurrence, "animation::start");
+        emit_transition_signal(globalconf_L, snapped.owner, snapped.occurrence, "animation::end");
+    }
 }
 
 int
@@ -4483,6 +4983,7 @@ declare_output_frame(struct declare_output *dout, Monitor *m)
     band->scrollbar_records_len = 0;
     solved_len = 0;
     luaA_emit_signal_global("clay::declare");
+    drawin_animations_refresh(globalconf_L);
     foreach(item, globalconf.drawins) {
         drawin_t *d = *item;
         if (d->node && d->node->ui_box && d->ui_dirty)
@@ -4490,10 +4991,14 @@ declare_output_frame(struct declare_output *dout, Monitor *m)
     }
     lua_getfield(globalconf_L, LUA_REGISTRYINDEX, "_LOADED");
     lua_getfield(globalconf_L, -1, "somewm.animation");
-    animations_disabled = globalconf.mousegrabber != LUA_REFNIL;
+    animations_grabbed = globalconf.mousegrabber != LUA_REFNIL;
+    animations_disabled = animations_grabbed;
     if (lua_istable(globalconf_L, -1)) {
         lua_getfield(globalconf_L, -1, "enabled");
         animations_disabled = animations_disabled || !lua_toboolean(globalconf_L, -1);
+        lua_pop(globalconf_L, 1);
+        lua_getfield(globalconf_L, -1, "reduced_motion");
+        animations_disabled = animations_disabled || lua_toboolean(globalconf_L, -1);
         lua_pop(globalconf_L, 1);
     }
     lua_pop(globalconf_L, 2);
@@ -4550,8 +5055,14 @@ declare_output_frame(struct declare_output *dout, Monitor *m)
         bool tagged = c && client_has_surface(c);
         if (tagged) policy.exit_state = policy.tag_exit;
         policy.duration = tagged ? policy.tag_duration : policy.exit_duration;
+        policy.exit_duration = policy.duration;
         policy.properties |= widget_transition_properties(policy.exit_state);
-        clay_exit_transition((Clay_ElementId){.id = record->id}, transition_config(&policy));
+        Clay_TransitionElementConfig departure = transition_declare(band, record->id, &policy, record->handle, 0);
+        /* A stack client's column leaves in the same frame. Clay skips the
+         * exit of a child whose parent left unless the child asks for it
+         * (clay.h:4487), and then attaches it to the root where it stood. */
+        departure.exit.trigger = CLAY_TRANSITION_EXIT_TRIGGER_WHEN_PARENT_EXITS;
+        clay_exit_transition((Clay_ElementId){.id = record->id}, departure);
     }
     band->previous_records = old_records;
     band->previous_records_len = old_len;
@@ -4604,10 +5115,13 @@ declare_output_frame(struct declare_output *dout, Monitor *m)
         Clay_RenderCommand *cmd = &commands.internalArray[i];
         next_handles[i] = declare_userdata_handle(cmd->userData);
         if (cmd->commandType == CLAY_RENDER_COMMAND_TYPE_OVERLAY_COLOR_START) {
-            render_fade_carrier(band->render, cmd);
-            Clay_ElementData element = Clay_GetElementData((Clay_ElementId){.id = cmd->id});
-            assert(element.found);
-            render_carrier_box(band->render, cmd->id, element.boundingBox);
+            const struct transition_extra *ex = transition_extra_find(band, cmd->id);
+            if (!ex || !ex->opacity_carrier) {
+                render_fade_carrier(band->render, cmd);
+                Clay_ElementData element = Clay_GetElementData((Clay_ElementId){.id = cmd->id});
+                assert(element.found);
+                render_carrier_box(band->render, cmd->id, element.boundingBox);
+            }
         }
     }
     next_len = solved_len;
@@ -4719,6 +5233,18 @@ declare_output_frame(struct declare_output *dout, Monitor *m)
             shape->stroke[3] = c.a / 255;
         }
     }
+    /* Text nodes inside an fg-animating container read Clay's interpolated
+     * border color (zero border width) as their text color. */
+    if (band->fg_runs_len) {
+        for (int32_t i = 0; i < commands.length; i++) {
+            Clay_RenderCommand *cmd = &commands.internalArray[i];
+            if (cmd->commandType != CLAY_RENDER_COMMAND_TYPE_TEXT) continue;
+            uint32_t carrier = fg_carrier_for_run(band, cmd->renderData.text.stringContents.baseChars);
+            Clay_ElementDeclaration e;
+            if (carrier && clay_element_declaration((Clay_ElementId){.id = carrier}, &e))
+                cmd->renderData.text.textColor = e.border.color;
+        }
+    }
 	render_set_output_id(band->render, output_id(m).id);
 	band->mutations = render_reconcile(band->render, commands,
 		&client_hooks, (Clay_BoundingBox) { 0, 0, m->m.width, m->m.height });
@@ -4749,10 +5275,15 @@ declare_output_frame(struct declare_output *dout, Monitor *m)
 	 * it, and one more to settle on; when every record is idle the output
 	 * stays clean. */
 	Clay_SetCurrentContext(band->clay);
-	bool transitioning = clay_transitions_active();
-	if (transitioning || band->transitioning)
+	size_t active = clay_active_transitions(NULL, 0);
+	/* While every running transition waits out its delay nothing on the
+	 * output changes. The next frame is due when the shortest wait ends. */
+	if (active && !band->moving && band->delay_waits >= active && band->delay_wait > 0.02f)
+		wl_event_source_timer_update(dout->delay_wake, (int)(band->delay_wait * 1000.0f));
+	else if (active || band->transitioning)
 		declare_output_mark_dirty(dout);
-	band->transitioning = transitioning;
+	band->transitioning = active > 0;
+	transition_signals_emit(band, active);
 	if (insp_closed)
 		inspector_emit_closed(m);
     /* A nested backend can withhold frame callbacks while its box is hidden.
@@ -4762,6 +5293,9 @@ declare_output_frame(struct declare_output *dout, Monitor *m)
 
 failed:
     in_frame = false;
+    band->transition_extras_len = 0;
+    band->active_transitions_len = 0;
+    band->fg_runs_len = 0;
     screens_clear();
     record_end();
     lua_settop(globalconf_L, lua_top);

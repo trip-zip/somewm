@@ -27,17 +27,10 @@ function base.take_animation(widget)
 end
 
 local function animate_once(widget, values)
-    assert(type(values) == "table" and type(values.duration) == "number" and values.duration >= 0,
-        "animate requires a nonnegative duration")
-    local pending = {}
-    for property, value in pairs(values) do
-        if property ~= "duration" then
-            pending[property] = values.duration
-            local setter = widget["set_" .. property]
-            if setter then setter(widget, value) else widget[property] = value end
-        end
-    end
-    pending_animation[widget] = pending
+    pending_animation[widget] = animation_policy.prepare_once(values, function(property, value)
+        local setter = widget["set_" .. property]
+        if setter then setter(widget, value) else widget[property] = value end
+    end)
     widget:emit_signal("widget::layout_changed")
 end
 
@@ -329,17 +322,18 @@ end
 function base.widget:get_animation()
     if self._private.animation_value then return self._private.animation_value end
     local value = self._private.animation
-    return type(value) == "table" and gtable.clone(value, false) or value
+    return animation_policy.copy(value)
 end
 
 function base.widget:set_animation(value)
     assert(value == nil or value == false or type(value) == "table", "animation must be a table or false")
     self._private.animation_value = nil
     if type(value) == "table" then
-        if animation_policy.widget(value) then
-            value = gtable.clone(value, false)
+        local valid, reason = animation_policy.widget(value)
+        if valid then
+            value = animation_policy.copy(value)
         else
-            animation_policy.warn(self)
+            animation_policy.warn(self, reason)
             self._private.animation_value = value
             value = nil
         end

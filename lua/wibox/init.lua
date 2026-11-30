@@ -221,6 +221,8 @@ local function setup_signals(w)
 
     obj = w.drawin
     clone_signal("property::animation")
+    clone_signal("animation::start")
+    clone_signal("animation::end")
     clone_signal("property::border_color")
     clone_signal("property::border_width")
     clone_signal("property::buttons")

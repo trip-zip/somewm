@@ -25,6 +25,7 @@
 /* All 100 native clips may nest inside a floating root's inherited scissor.
  * CLIP_INF leaves an unclipped axis larger than the output's coordinates. */
 #define CLIP_STACK_MAX 101
+#define FADE_STACK_MAX 32
 #define CLIP_INF 1.0e6f
 
 struct cairo_buffer {
@@ -140,6 +141,7 @@ struct rnode {
 	struct raster_placement raster_placement;
 	bool borrowed;
 	struct render_surface_origin surface_origin;
+	int configured_w, configured_h;
 	/* Its command vanished while its element stayed in the tree: the node
 	 * is kept, disabled, out of the order, until the command returns or the
 	 * element leaves. */
@@ -164,6 +166,8 @@ struct owner_constraint {
     Clay_BoundingBox clip, border, content;
     Clay_CornerRadius content_radii;
     bool clips, fits_border, clips_content;
+    bool has_target;
+    int target_w, target_h;
 };
 
 struct render_state {
@@ -542,6 +546,14 @@ void render_constraint(struct render_state *rs, uint64_t owner,
         entry->clip = entry->clips ? box_intersect(entry->clip, box) : box;
         entry->clips = true;
     }
+}
+
+void render_client_target(struct render_state *rs, uint64_t owner,
+        int width, int height) {
+    struct owner_constraint *entry = constraint_ensure(rs, owner);
+    entry->has_target = true;
+    entry->target_w = width;
+    entry->target_h = height;
 }
 
 static struct owner_constraint *owner_constraint(struct render_state *rs, void *word) {
@@ -1664,6 +1676,29 @@ static struct wlr_box surface_clip_box(Clay_BoundingBox box, Clay_BoundingBox rb
 	};
 }
 
+/* The size to configure a client with. Outside a size transition it is the
+ * solved box. During one, an axis that grows takes its target on the first
+ * frame and an axis that shrinks keeps the size last sent until the
+ * transition ends, so the frame is never wider or taller than the surface
+ * it cuts. One axis growing while the other shrinks takes two configures.
+ * Stores the size in the node and returns whether it changed. */
+static bool
+client_configure_changed(struct render_state *rs, struct rnode *n,
+		const Clay_RenderCommand *cmd)
+{
+	const struct owner_constraint *constraint = owner_constraint(rs, cmd->userData);
+	int w = (int)cmd->boundingBox.width, h = (int)cmd->boundingBox.height;
+	if (constraint && constraint->has_target) {
+		w = MAX(constraint->target_w, n->configured_w);
+		h = MAX(constraint->target_h, n->configured_h);
+	}
+	if (n->configured_w == w && n->configured_h == h)
+		return false;
+	n->configured_w = w;
+	n->configured_h = h;
+	return true;
+}
+
 static int reconcile_surface(struct render_state *rs, struct rnode *n,
         Clay_RenderCommand *cmd, Clay_BoundingBox rbox,
         const struct render_client_hooks *hooks) {
@@ -1674,8 +1709,8 @@ static int reconcile_surface(struct render_state *rs, struct rnode *n,
     n->draws = hooks && hooks->resolve && hooks->resolve(hooks->data, n->handle);
     if (!n->draws) return 0;
     if (first && hooks->borrow) hooks->borrow(hooks->data, n->handle, rs);
-    if (!(data & RENDER_PROBED_TAG) && !box_size_equal(n->box, cmd->boundingBox))
-        hooks->configure(hooks->data, n->handle, cmd->boundingBox.width, cmd->boundingBox.height);
+    if (!(data & RENDER_PROBED_TAG) && client_configure_changed(rs, n, cmd))
+        hooks->configure(hooks->data, n->handle, n->configured_w, n->configured_h);
     struct wlr_box crop = surface_clip_box(cmd->boundingBox, rbox);
     struct wlr_box previous = surface_clip_box(n->box, n->rbox);
     struct render_surface_origin origin = hooks->surface_origin
@@ -1693,13 +1728,13 @@ static int reconcile_surface(struct render_state *rs, struct rnode *n,
 
 /* A configure probe (render.h): no node and nothing borrowed, only the
  * configure leg, when its solved size changed. */
-static int reconcile_probe(struct rnode *n, Clay_RenderCommand *cmd,
+static int reconcile_probe(struct render_state *rs, struct rnode *n, Clay_RenderCommand *cmd,
 		const struct render_client_hooks *hooks) {
-	if (box_size_equal(n->box, cmd->boundingBox))
+	if (!client_configure_changed(rs, n, cmd))
 		return 0;
 	hooks->configure(hooks->data,
 		(uint64_t)(uintptr_t)cmd->renderData.custom.customData & ~RENDER_PROBE_TAG,
-		(int)cmd->boundingBox.width, (int)cmd->boundingBox.height);
+		n->configured_w, n->configured_h);
 	return 1;
 }
 
@@ -1861,6 +1896,8 @@ int render_reconcile(struct render_state *rs, Clay_RenderCommandArray commands,
 	/* Each scissor's own box, before the enclosing clips cut it. */
 	Clay_BoundingBox clip_own[CLIP_STACK_MAX];
 	int clip_depth = 0;
+	float widget_fade_stack[FADE_STACK_MAX];
+	int widget_fade_depth = 0;
 	const struct clip_scope bounds_scope = { .box = bounds };
 
 	uint64_t backdrop[2] = {0};
@@ -1884,15 +1921,19 @@ int render_reconcile(struct render_state *rs, Clay_RenderCommandArray commands,
         }
 		if (cmd->commandType == CLAY_RENDER_COMMAND_TYPE_OVERLAY_COLOR_START) {
 			struct fade_value *value = fade_value(rs, cmd->id);
-			if (!value) {
-				render_fade_carrier(rs, cmd);
-				value = &rs->fades[rs->fades_len - 1];
+			if (value) {
+				value->opened = true;
+			} else if (widget_fade_depth < FADE_STACK_MAX) {
+				widget_fade_stack[widget_fade_depth++] =
+					render_carrier_decode(cmd->renderData.overlayColor.color).fade;
 			}
-			value->opened = true;
 		}
 		struct render_presentation presentation = render_owner_presentation(rs,
 			(uintptr_t)cmd->userData & RENDER_UD_OWNER_MASK);
-		rs->fade_factor = presentation.fade;
+		float widget_fade = 1.0f;
+		for (int fi = 0; fi < widget_fade_depth; fi++)
+			widget_fade *= widget_fade_stack[fi];
+		rs->fade_factor = presentation.fade * widget_fade;
 		const struct owner_constraint *constraint = owner_constraint(rs, cmd->userData);
 		Clay_RenderCommand fitted;
 		if (cmd->commandType == CLAY_RENDER_COMMAND_TYPE_BORDER && constraint && constraint->fits_border) {
@@ -2050,7 +2091,7 @@ int render_reconcile(struct render_state *rs, Clay_RenderCommandArray commands,
 				break;
 			}
 			if ((uintptr_t)cmd->renderData.custom.customData & RENDER_PROBE_TAG) {
-				muts += reconcile_probe(n, cmd, hooks);
+				muts += reconcile_probe(rs, n, cmd, hooks);
 				break;
 			}
 			if (shape) {
@@ -2093,11 +2134,14 @@ int render_reconcile(struct render_state *rs, Clay_RenderCommandArray commands,
 			break;
 		case CLAY_RENDER_COMMAND_TYPE_OVERLAY_COLOR_END: {
 			struct fade_value *value = fade_value(rs, cmd->id);
-			if (!value || !value->opened) {
+			if (value && value->opened) {
+				value->opened = false;
+			} else if (!value && widget_fade_depth > 0) {
+				widget_fade_depth--;
+			} else {
 				wlr_log(WLR_ERROR, "unmatched fade end");
 				abort();
 			}
-			value->opened = false;
 			break;
 		}
 		case CLAY_RENDER_COMMAND_TYPE_SCISSOR_END:

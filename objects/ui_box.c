@@ -280,21 +280,16 @@ animation_word(lua_State *L, struct node_words *w, int index, int pending,
 {
 	ui_helper(L, "_animation_policy", index);
 	w->animation_disabled = lua_isboolean(L, -1) && !lua_toboolean(L, -1);
-	w->transition = (struct widget_transition){0};
-	if (lua_istable(L, -1)) {
-		lua_getfield(L, -1, "visible");
-		if (!lua_isnil(L, -1) && !screen)
-			luaL_error(L, "ui.box animation.visible on a nested box requires the renderer in step 4");
-		lua_newtable(L);
-		lua_pushvalue(L, -2);
-		lua_setfield(L, -2, "transition");
-		if (!widget_read_transition(L, lua_gettop(L), &w->transition))
-			luaL_error(L, "ui.box animation.visible has an invalid transition");
-		lua_pop(L, 2);
-	}
+	ui_helper(L, "_animation_visible", -1);
+	w->animation_visible = lua_toboolean(L, -1);
+	lua_pop(L, 1);
+	if (w->animation_visible && !screen)
+		luaL_error(L, "ui.box animation.visible on a nested box requires the renderer in step 4");
 	lua_setfield(L, pending, "animation");
 }
 
+/* The box's transition for this compile. ui._animation_word resolves the
+ * whole policy, the visible table included, into one word. */
 void
 ui_box_transition(lua_State *L, struct node *box, bool off,
 	struct widget_transition *out)
@@ -306,25 +301,14 @@ ui_box_transition(lua_State *L, struct node *box, bool off,
 	lua_pushboolean(L, off);
 	lua_setfield(L, -2, "off");
 	ui_helper(L, "_animation_word", -1);
-	if (!widget_read_transition(L, lua_gettop(L), out))
-		luaL_error(L, "ui.box animation: invalid transition");
+	lua_getfield(L, -1, "transition");
+	widget_read_transition_table(L, -1, out, true);
+	lua_pop(L, 1);
 	lua_getfield(L, -1, "x");
 	if (!lua_toboolean(L, -1)) out->properties &= ~CLAY_TRANSITION_PROPERTY_X;
 	lua_pop(L, 1);
 	lua_getfield(L, -1, "y");
 	if (!lua_toboolean(L, -1)) out->properties &= ~CLAY_TRANSITION_PROPERTY_Y;
-	lua_pop(L, 1);
-	const struct widget_transition *visible = &box->words.transition;
-	if (visible->enabled) {
-		out->enabled = true;
-		out->properties |= visible->properties;
-		out->duration = fmaxf(out->duration, visible->duration);
-		out->enter_state = visible->enter_state;
-		out->exit_state = visible->exit_state;
-		out->tag_exit = visible->tag_exit;
-		out->exit_order = visible->exit_order;
-	}
-	if (off) out->duration = 0;
 	lua_settop(L, top);
 }
 
@@ -835,7 +819,7 @@ ui_box_new(lua_State *L)
 		lua_rawgeti(L, 1, i);
 		struct node *child = node_face_check(L, -1);
 		if (!child->ui_box || child == parent) return luaL_error(L, "ui.box: invalid child");
-		if (child->words.transition.enabled) return luaL_error(L,
+		if (child->words.animation_visible) return luaL_error(L,
 			"ui.box animation.visible on a nested box requires the renderer in step 4");
 		if (child->words.placed) return luaL_error(L,
 			"ui.box %s: placed child cannot have a box parent",

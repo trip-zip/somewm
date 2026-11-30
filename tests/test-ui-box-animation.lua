@@ -107,6 +107,21 @@ runner.run_async(function()
     b.animation = false
     b.width = 160
     async.sleep(.1)
+    -- A flat duration, position and box each ease both x and y.
+    for _, policy in ipairs {{duration=seconds}, {position=seconds}, {box=seconds}} do
+        b.animation = false
+        b.x,b.y = 40,40
+        async.sleep(.15)
+        b.animation = policy
+        async.sleep(.15)
+        b.x,b.y = 140,90
+        async.sleep(.3*seconds)
+        mid = assert(box('animated_box'))
+        assert(mid.x > 40 and mid.x < 140 and mid.y > 40 and mid.y < 90,
+            'position did not ease under '..next(policy)..'\n'..dump())
+    end
+    b.animation = false
+    async.sleep(.1)
     b:detach()
 
     local child = ui.box {width=100,height=60,bg='#202020',animation={bg=seconds},label='animated_child'}
@@ -170,6 +185,15 @@ runner.run_async(function()
     settle()
     assert(not box('box 400,200 '), 'screen box exit retained after duration\n'..dump())
     b.animation = {visible={duration=seconds,enter='fade'}}
+    b.visible = true
+    async.sleep(.3*seconds)
+    between(420,220)
+    settle()
+    exact(420,220,224)
+    -- The flat table takes enter and exit without a visible key.
+    b.visible = false
+    b.animation = {duration=seconds,enter='fade',exit='fade'}
+    async.sleep(.1)
     b.visible = true
     async.sleep(.3*seconds)
     between(420,220)

@@ -41,6 +41,8 @@ typedef struct drawin_t {
     bool animation_foreign;
     bool animation_disabled;
     struct widget_transition animation;
+    /* The theme change count animation was resolved at. */
+    unsigned animation_theme;
 	bool visible;                  /* Is drawin currently displayed? */
 	bool ontop;                    /* Should drawin be above other windows? */
 	char *cursor;                  /* Mouse cursor name (e.g., "left_ptr") */
@@ -136,6 +138,9 @@ luaA_todrawin(lua_State *L, int idx)
 /* Drawin class setup and lifecycle */
 void luaA_drawin_setup(lua_State *L);
 void drawin_class_setup(lua_State *L);
+bool drawin_push_weak(lua_State *L, drawin_t *d);
+void drawin_animation_theme_changed(void);
+void drawin_animations_refresh(lua_State *L);
 
 /* Reassign after the drawin's screen is removed */
 void luaA_drawin_reassign_screen(lua_State *L, drawin_t *drawin);

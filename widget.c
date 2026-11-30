@@ -14,6 +14,7 @@
 #include <lauxlib.h>
 
 #include "luaa.h"
+#include "common/lualib.h"
 
 #include "widget.h"
 #include "clay_impl.h"
@@ -39,7 +40,7 @@
 	X(align) X(dir) X(float) X(parent) X(own) X(passthrough) X(vector) X(image) \
 	X(aspect) X(image_width) X(image_height) X(filter) X(natural) X(track) \
 	X(thumb) X(scroll) X(cut) X(transition) X(duration) X(properties) X(exit_order) \
-    X(exit_duration) X(tag_exit) X(tag_duration) \
+    X(exit_duration) X(tag_exit) X(tag_duration) X(easing) X(delay) X(opacity) X(fg) \
 	X(enter) X(exit) X(x11_configure_serial) X(follows_commit) X(client) X(surface) X(host) X(probe) X(attrs) \
 	X(font) X(color) X(wrap) X(halign) X(ellipsize) X(bindings) X(item) X(id) \
 	X(next) X(_attach) X(clip) X(children)
@@ -234,14 +235,118 @@ read_option(lua_State *L, int idx, enum key name, const char *const *words,
 	return absent || read_word(L, idx, name, words, count, out);
 }
 
+struct widget_easing_lut {
+    float samples[WIDGET_EASING_LUT_SIZE];
+};
+static struct widget_easing_lut *easing_luts;
+static size_t easing_luts_len, easing_luts_cap;
+
+static uint16_t
+widget_easing_lut_intern(const float samples[WIDGET_EASING_LUT_SIZE])
+{
+    for (size_t i = 0; i < easing_luts_len; i++) {
+        if (!memcmp(easing_luts[i].samples, samples, sizeof(easing_luts[i].samples)))
+            return (uint16_t)(i + 1);
+    }
+    if (easing_luts_len >= UINT16_MAX - 1) return 0;
+    if (easing_luts_len == easing_luts_cap) {
+        size_t next = easing_luts_cap ? easing_luts_cap * 2 : 8;
+        void *grown = realloc(easing_luts, next * sizeof(*easing_luts));
+        if (!grown) return 0;
+        easing_luts = grown;
+        easing_luts_cap = next;
+    }
+    memcpy(easing_luts[easing_luts_len].samples, samples, sizeof(easing_luts[0].samples));
+    easing_luts_len++;
+    return (uint16_t)easing_luts_len;
+}
+
+const float *
+widget_easing_lut_get(uint16_t id)
+{
+    if (!id || id > easing_luts_len) return NULL;
+    return easing_luts[id - 1].samples;
+}
+
+/* The easing at stack index v. The caller restores the stack. */
 static bool
-read_transition_property(lua_State *L, int idx, uint16_t *out)
+easing_from_value(lua_State *L, int v, struct widget_transition *tr)
+{
+    static const char lut_cache_key;
+
+    if (lua_type(L, v) == LUA_TTABLE) {
+        if (luaA_rawlen(L, v) != 4)
+            return false;
+        for (int i = 0; i < 4; i++) {
+            lua_rawgeti(L, v, i + 1);
+            double x = lua_tonumber(L, -1);
+            if (lua_type(L, -1) != LUA_TNUMBER || !isfinite(x)
+                    || ((i == 0 || i == 2) && (x < 0.0 || x > 1.0)))
+                return false;
+            tr->bezier[i] = (float)x;
+        }
+        tr->easing = WIDGET_EASING_BEZIER;
+        return true;
+    }
+    if (lua_type(L, v) != LUA_TFUNCTION)
+        return false;
+
+    /* A function is sampled once and found by identity afterwards. One that
+     * raises or returns no finite number cannot be refused at assignment. It
+     * warns once and keeps the default curve, id 0, from then on. */
+    luaA_registry_weak_table(L, &lut_cache_key, "k");
+    int cache = lua_gettop(L);
+    lua_pushvalue(L, v);
+    lua_rawget(L, cache);
+    if (lua_type(L, -1) != LUA_TNUMBER) {
+        float samples[WIDGET_EASING_LUT_SIZE];
+        bool sampled = true;
+        for (int i = 0; sampled && i < WIDGET_EASING_LUT_SIZE; i++) {
+            lua_pushvalue(L, v);
+            lua_pushnumber(L, (double)i / (double)(WIDGET_EASING_LUT_SIZE - 1));
+            sampled = lua_pcall(L, 1, 1, 0) == 0 && lua_type(L, -1) == LUA_TNUMBER
+                && isfinite(lua_tonumber(L, -1));
+            samples[i] = sampled ? (float)lua_tonumber(L, -1) : 0.0f;
+            lua_pop(L, 1);
+        }
+        uint16_t id = sampled ? widget_easing_lut_intern(samples) : 0;
+        if (!id)
+            luaA_warn(L, "transition.easing: the function could not be sampled; ease_out is used");
+        lua_pushvalue(L, v);
+        lua_pushinteger(L, id);
+        lua_rawset(L, cache);
+        lua_pushinteger(L, id);
+    }
+    tr->lut_id = (uint16_t)lua_tointeger(L, -1);
+    if (tr->lut_id) tr->easing = WIDGET_EASING_LUT;
+    return true;
+}
+
+static bool
+read_transition_easing(lua_State *L, int idx, struct widget_transition *tr)
+{
+    static const char *const words[] = { "ease_out", "linear", "ease_in", "ease_in_out" };
+    int top = lua_gettop(L);
+
+    tr->easing = WIDGET_EASING_EASE_OUT;
+    getfield(L, idx, KEY_easing);
+    bool ok = lua_isnil(L, -1)
+        || (lua_type(L, -1) == LUA_TSTRING
+            ? read_word(L, idx, KEY_easing, words, 4, &tr->easing)
+            : easing_from_value(L, lua_gettop(L), tr));
+    lua_settop(L, top);
+    return ok;
+}
+
+static bool
+read_transition_property(lua_State *L, int idx, struct widget_transition *tr)
 {
     static const char *const words[] = {
-        "box", "position", "size", "width", "height", "background",
+        "box", "position", "x", "y", "size", "width", "height", "background",
         "border_color", "border_width", "border" };
     static const uint16_t bits[] = {
         CLAY_TRANSITION_PROPERTY_BOUNDING_BOX, CLAY_TRANSITION_PROPERTY_POSITION,
+        CLAY_TRANSITION_PROPERTY_X, CLAY_TRANSITION_PROPERTY_Y,
         CLAY_TRANSITION_PROPERTY_DIMENSIONS, CLAY_TRANSITION_PROPERTY_WIDTH,
         CLAY_TRANSITION_PROPERTY_HEIGHT, CLAY_TRANSITION_PROPERTY_BACKGROUND_COLOR,
         CLAY_TRANSITION_PROPERTY_BORDER_COLOR, CLAY_TRANSITION_PROPERTY_BORDER_WIDTH,
@@ -249,9 +354,19 @@ read_transition_property(lua_State *L, int idx, uint16_t *out)
     const char *word = lua_type(L, idx) == LUA_TSTRING ? lua_tostring(L, idx) : NULL;
     for (size_t i = 0; word && i < sizeof(bits) / sizeof(bits[0]); i++) {
         if (!strcmp(word, words[i])) {
-            *out |= bits[i];
+            tr->properties |= bits[i];
             return true;
         }
+    }
+    if (word && !strcmp(word, "fg")) {
+        tr->properties |= CLAY_TRANSITION_PROPERTY_BORDER_COLOR;
+        tr->fg_transition = true;
+        return true;
+    }
+    if (word && !strcmp(word, "opacity")) {
+        tr->properties |= CLAY_TRANSITION_PROPERTY_OVERLAY_COLOR;
+        tr->opacity_transition = true;
+        return true;
     }
     if (word && !strcmp(word, "corner_radius")) {
         static bool warned;
@@ -265,23 +380,25 @@ read_transition_property(lua_State *L, int idx, uint16_t *out)
 }
 
 static bool
-read_transition_properties(lua_State *L, int idx, uint16_t *out)
+read_transition_properties(lua_State *L, int idx, struct widget_transition *tr)
 {
     getfield(L, idx, KEY_properties);
     bool ok = true;
-    *out = 0;
+    tr->properties = 0;
     if (lua_isnil(L, -1)) {
-        *out = CLAY_TRANSITION_PROPERTY_BOUNDING_BOX;
+        tr->properties = CLAY_TRANSITION_PROPERTY_BOUNDING_BOX;
+    } else if (lua_isboolean(L, -1) && !lua_toboolean(L, -1)) {
+        /* false animates no property. */
     } else if (lua_istable(L, -1)) {
         size_t count = luaA_rawlen(L, -1);
         ok = count > 0;
         for (size_t i = 1; ok && i <= count; i++) {
             lua_rawgeti(L, -1, i);
-            ok = read_transition_property(L, -1, out);
+            ok = read_transition_property(L, -1, tr);
             lua_pop(L, 1);
         }
     } else {
-        ok = read_transition_property(L, -1, out);
+        ok = read_transition_property(L, -1, tr);
     }
     lua_pop(L, 1);
     return ok;
@@ -305,19 +422,7 @@ static void
 transition_conflict(lua_State *L, int list, enum key key, int kept, int refused)
 {
     static const char registry_key;
-    lua_pushlightuserdata(L, (void *)&registry_key);
-    lua_rawget(L, LUA_REGISTRYINDEX);
-    if (lua_isnil(L, -1)) {
-        lua_pop(L, 1);
-        lua_newtable(L);
-        lua_newtable(L);
-        lua_pushliteral(L, "k");
-        lua_setfield(L, -2, "__mode");
-        lua_setmetatable(L, -2);
-        lua_pushlightuserdata(L, (void *)&registry_key);
-        lua_pushvalue(L, -2);
-        lua_rawset(L, LUA_REGISTRYINDEX);
-    }
+    luaA_registry_weak_table(L, &registry_key, "k");
     lua_pushvalue(L, list);
     lua_rawget(L, -2);
     if (lua_isnil(L, -1)) {
@@ -343,12 +448,17 @@ transition_conflict(lua_State *L, int list, enum key key, int kept, int refused)
 }
 
 static bool
-read_transition_state(lua_State *L, int idx, enum key key, uint16_t *out)
+read_transition_state(lua_State *L, int idx, enum key key, uint16_t *out, bool warn)
 {
     getfield(L, idx, key);
     int list = lua_gettop(L);
+    if (lua_isnil(L, list) || (lua_isboolean(L, list) && !lua_toboolean(L, list))) {
+        *out = 0;
+        lua_pop(L, 1);
+        return true;
+    }
     bool array = lua_istable(L, list), ok = true;
-    size_t count = array ? luaA_rawlen(L, list) : !lua_isnil(L, list);
+    size_t count = array ? luaA_rawlen(L, list) : 1;
     if (array) {
         size_t entries = 0;
         lua_pushnil(L);
@@ -374,7 +484,7 @@ read_transition_state(lua_State *L, int idx, enum key key, uint16_t *out)
             : position && slide >= 0 && word != slide ? slide
             : sizing && size >= 0 && word != size ? size : -1;
         if (conflict >= 0) {
-            transition_conflict(L, list, key, conflict, word);
+            if (warn) transition_conflict(L, list, key, conflict, word);
             continue;
         }
         if (first < 0) first = word;
@@ -395,56 +505,72 @@ widget_transition_properties(uint16_t state)
         | ((state & (WIDGET_TRANSITION_FADE | WIDGET_TRANSITION_SCALES)) ? CLAY_TRANSITION_PROPERTY_OVERLAY_COLOR : 0);
 }
 
+static bool
+read_transition_fields(lua_State *L, int t, struct widget_transition *tr, bool warn)
+{
+    static const char *const orders[] = { "underneath", "natural", "above" };
+    if (lua_isnil(L, t))
+        return true;
+    tr->enabled = true;
+    tr->exit_order = CLAY_EXIT_TRANSITION_ORDERING_NATURAL_ORDER;
+    bool ok = lua_istable(L, t)
+        && read_number(L, t, KEY_duration, 0, 1e6, &tr->duration)
+        && read_number(L, t, KEY_delay, 0, 1e6, &tr->delay)
+        && read_transition_easing(L, t, tr)
+        && read_transition_properties(L, t, tr)
+        && read_option(L, t, KEY_exit_order, orders, 3, &tr->exit_order)
+        && read_transition_state(L, t, KEY_enter, &tr->enter_state, warn)
+        && read_transition_state(L, t, KEY_exit, &tr->exit_state, warn)
+        && read_transition_state(L, t, KEY_tag_exit, &tr->tag_exit, warn);
+    if (ok) {
+        getfield(L, t, KEY_occurrence);
+        tr->occurrence = (uint32_t)lua_tointeger(L, -1);
+        lua_pop(L, 1);
+    }
+    tr->exit_duration = tr->tag_duration = tr->duration;
+    ok = ok && read_number(L, t, KEY_exit_duration, 0, 1e6, &tr->exit_duration)
+        && read_number(L, t, KEY_tag_duration, 0, 1e6, &tr->tag_duration);
+    getfield(L, t, KEY_properties);
+    bool implicit = lua_isnil(L, -1);
+    lua_pop(L, 1);
+    if (implicit && ((tr->enter_state | tr->exit_state) & ~WIDGET_TRANSITION_NONE))
+        tr->properties = 0;
+    uint16_t properties = widget_transition_properties(tr->enter_state | tr->exit_state);
+    if (!implicit) properties &= ~CLAY_TRANSITION_PROPERTY_DIMENSIONS;
+    tr->properties |= properties;
+    return ok;
+}
+
 /* A layout node's own transition, Clay's config in Lua words: what to
  * interpolate, for how long, and whether it collapses on the way in and on
  * the way out. An exiting node is drawn where it stood and holds no space
  * (third_party/clay.h:2557). */
-static bool
-read_transition(lua_State *L, int idx, struct widget_node *n)
+/* A word the frame cannot read animates nothing and warns, on a widget, a
+ * client, a wibox and a ui.box alike. The tree it sits in still draws. */
+static void
+read_transition_or_none(lua_State *L, int t, struct widget_transition *tr, bool warn)
 {
-    static const char *const orders[] = { "underneath", "natural", "above" };
-    bool ok;
-
-    getfield(L, idx, KEY_transition);
-    if (lua_isnil(L, -1)) {
-        lua_pop(L, 1);
-        return true;
-    }
-    int t = lua_gettop(L);
-    n->transition.enabled = true;
-    n->transition.exit_order = CLAY_EXIT_TRANSITION_ORDERING_NATURAL_ORDER;
-    ok = lua_istable(L, t)
-        && read_number(L, t, KEY_duration, 0, 1e6, &n->transition.duration)
-        && read_transition_properties(L, t, &n->transition.properties)
-        && read_option(L, t, KEY_exit_order, orders, 3, &n->transition.exit_order)
-        && read_transition_state(L, t, KEY_enter, &n->transition.enter_state)
-        && read_transition_state(L, t, KEY_exit, &n->transition.exit_state)
-        && read_transition_state(L, t, KEY_tag_exit, &n->transition.tag_exit);
-    n->transition.exit_duration = n->transition.tag_duration = n->transition.duration;
-    ok = ok && read_number(L, t, KEY_exit_duration, 0, 1e6, &n->transition.exit_duration)
-        && read_number(L, t, KEY_tag_duration, 0, 1e6, &n->transition.tag_duration);
-    getfield(L, t, KEY_properties);
-    bool implicit = lua_isnil(L, -1);
-    lua_pop(L, 1);
-    if (implicit && ((n->transition.enter_state | n->transition.exit_state) & ~WIDGET_TRANSITION_NONE))
-        n->transition.properties = 0;
-    uint16_t properties = widget_transition_properties(n->transition.enter_state | n->transition.exit_state);
-    if (!implicit) properties &= ~CLAY_TRANSITION_PROPERTY_DIMENSIONS;
-    n->transition.properties |= properties;
-    lua_pop(L, 1);
-    return ok;
+    *tr = (struct widget_transition){0};
+    if (read_transition_fields(L, t, tr, warn)) return;
+    *tr = (struct widget_transition){0};
+    luaA_warn(L, "transition: a setting could not be read, so nothing animates");
 }
 
-bool
-widget_read_transition(lua_State *L, int idx, struct widget_transition *transition)
+static void
+read_transition(lua_State *L, int idx, struct widget_node *n)
 {
-    struct widget_node node = {0};
+    getfield(L, idx, KEY_transition);
+    read_transition_or_none(L, lua_gettop(L), &n->transition, true);
+    lua_pop(L, 1);
+}
+
+void
+widget_read_transition_table(lua_State *L, int idx, struct widget_transition *transition, bool warn)
+{
     int saved_keys = keys;
     keys = 0;
-    bool ok = read_transition(L, idx, &node);
+    read_transition_or_none(L, luaA_absindex(L, idx), transition, warn);
     keys = saved_keys;
-    *transition = node.transition;
-    return ok;
 }
 
 /* A missing node keeps a kind-only sentinel so declaration skips the client. */
@@ -800,7 +926,11 @@ read_node(lua_State *L, int idx, struct widget_node *n)
 			return false;
 		n->cut++;
 	}
-	return ok && read_transition(L, idx, n) && read_composite(L, idx, n);
+	n->opacity = 1.0f;
+	ok = ok && read_number(L, idx, KEY_opacity, 0, 1, &n->opacity)
+		&& read_quad(L, idx, KEY_fg, n->fg);
+	if (ok) read_transition(L, idx, n);
+	return ok && read_composite(L, idx, n);
 }
 
 /* The subtree rooted at the table at idx, in preorder, into nodes. A leaf
@@ -1275,7 +1405,7 @@ compile_box_node(lua_State *L, struct node *box, struct widget_node *nodes,
 		.identity = box->id, .occurrence = box->id, .widget = true,
 		.gap = w->gap, .vertical = w->vertical, .radius = w->radius,
 		.aspect = w->aspect, .cut = w->cut, .between = w->between,
-		.clip_by = clip_by};
+		.clip_by = clip_by, .opacity = 1.0f};
 	off = off || w->animation_disabled;
 	ui_box_transition(L, box, off, &n->transition);
 	memcpy(n->sizing, w->sizing, sizeof(n->sizing));
@@ -1287,10 +1417,17 @@ compile_box_node(lua_State *L, struct node *box, struct widget_node *nodes,
 	memcpy(n->align, w->align, sizeof(n->align));
 	memcpy(n->bg, w->bg, sizeof(n->bg));
 	memcpy(n->border, w->border, sizeof(n->border));
-	if (*len != 1) opacity *= w->opacity;
+	if (n->transition.enabled && n->transition.opacity_transition)
+		n->opacity = w->opacity;
+	else if (*len != 1)
+		opacity *= w->opacity;
 	n->bg[3] *= opacity;
 	n->border[3] *= opacity;
 	if (w->fg[3] >= 0) fg = w->fg;
+	if (n->transition.enabled && n->transition.fg_transition) {
+		memcpy(n->fg, fg, sizeof(n->fg));
+		n->fg[3] *= opacity;
+	}
 	if (w->font_name) font = w->font;
 	float available[2];
 	for (int a = 0; a < 2; a++) {

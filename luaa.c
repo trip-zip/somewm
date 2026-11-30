@@ -1256,6 +1256,14 @@ luaA_awesome_clay_dirty(lua_State *L)
     return 0;
 }
 
+/* beautiful calls this when an animation key of the theme changes. */
+static int
+luaA_awesome_animation_theme_changed(lua_State *L)
+{
+    drawin_animation_theme_changed();
+    return 0;
+}
+
 /** awesome._test_redeclare: run the frame for every output now and report
  * the draw mutations that took. Nothing else having changed between two
  * calls, the second must return 0 (see tests/test-declare-zero-mutations.lua).
@@ -2506,6 +2514,7 @@ const luaL_Reg awesome_methods[] = {
 	{ "_test_add_output", luaA_awesome_test_add_output },
 	{ "_test_redeclare", luaA_awesome_test_redeclare },
 	{ "_clay_dirty", luaA_awesome_clay_dirty },
+	{ "_animation_theme_changed", luaA_awesome_animation_theme_changed },
 	{ "_clay_tree", luaA_awesome_clay_tree },
 	{ "_memory_stats", luaA_awesome_memory_stats },
 	{ "_clay_scroll_get", luaA_awesome_clay_scroll_get },

@@ -25,6 +25,32 @@ lua_class_t drawin_class;
 
 /* NOTE: LUA_OBJECT_FUNCS is now in drawin.h, not here */
 
+/* Weak-valued registry mapping drawin_t* -> Lua userdata so hidden/exiting
+ * drawins still receive animation::start and animation::end while alive in Lua. */
+static const char drawin_weak_key;
+
+static void
+drawin_weak_table(lua_State *L)
+{
+	luaA_registry_weak_table(L, &drawin_weak_key, "v");
+}
+
+bool
+drawin_push_weak(lua_State *L, drawin_t *d)
+{
+	if (!d) return false;
+	luaA_object_push(L, d);
+	if (lua_isuserdata(L, -1)) return true;
+	lua_pop(L, 1);
+	drawin_weak_table(L);
+	lua_pushlightuserdata(L, d);
+	lua_rawget(L, -2);
+	lua_remove(L, -2);
+	if (lua_isuserdata(L, -1)) return true;
+	lua_pop(L, 1);
+	return false;
+}
+
 /* Forward declarations */
 static void drawin_set_visible(lua_State *L, int udx, bool v);
 
@@ -254,6 +280,12 @@ drawin_allocator(lua_State *L)
 	 * default screen and attaches the host in drawin_ui_create. */
 	if (lua_istable(L, 2)) drawin_assign_screen(L, drawin, -1);
 
+	drawin_weak_table(L);
+	lua_pushlightuserdata(L, drawin);
+	lua_pushvalue(L, -3);
+	lua_rawset(L, -3);
+	lua_pop(L, 1);
+
 	return drawin;
 }
 
@@ -323,6 +355,11 @@ drawin_wipe(drawin_t *w)
      * VM releases its registry itself; ordinary collection still unrefs. */
     lua_State *L = globalconf_get_lua_State();
     if (L) {
+        drawin_weak_table(L);
+        lua_pushlightuserdata(L, w);
+        lua_pushnil(L);
+        lua_rawset(L, -3);
+        lua_pop(L, 1);
         luaL_unref(L, LUA_REGISTRYINDEX, w->animation_ref);
         luaL_unref(L, LUA_REGISTRYINDEX, w->shape.ref);
     }
@@ -1360,6 +1397,53 @@ luaA_drawin_get_animation(lua_State *L, drawin_t *d)
     return 1;
 }
 
+/* Counts the changes to the theme's animation keys. It starts above the 0 a
+ * new wibox holds. */
+static unsigned animation_theme = 1;
+
+void
+drawin_animation_theme_changed(void)
+{
+    animation_theme++;
+}
+
+/* A wibox's transition is its panel word: its policy over the theme
+ * defaults. Assignment resolves it with warnings, and the frame resolves it
+ * again after a theme change (drawin_animations_refresh). */
+static void
+drawin_resolve_animation(lua_State *L, int udx, drawin_t *d, bool warn)
+{
+    udx = luaA_absindex(L, udx);
+    d->animation_theme = animation_theme;
+    if (d->animation_disabled || d->animation_foreign || (d->node && d->node->ui_box))
+        return;
+    lua_pushvalue(L, udx);
+    lua_getglobal(L, "require");
+    lua_pushliteral(L, "somewm.animation");
+    lua_call(L, 1, 1);
+    lua_getfield(L, -1, "panel_word");
+    lua_remove(L, -2);
+    /* luaA_dofunction takes the function above its arguments. */
+    if (!luaA_dofunction(L, 1, 1)) return;
+    d->animation = (struct widget_transition){0};
+    if (lua_istable(L, -1)) widget_read_transition_table(L, -1, &d->animation, warn);
+    lua_pop(L, 1);
+}
+
+/* Resolves each visible wibox whose transition predates the last theme
+ * change. A write to the table beautiful.get() returns is not counted, so it
+ * applies when the wibox is next assigned a policy. */
+void
+drawin_animations_refresh(lua_State *L)
+{
+    foreach(item, globalconf.drawins) {
+        if ((*item)->animation_theme == animation_theme) continue;
+        luaA_object_push(L, *item);
+        drawin_resolve_animation(L, -1, *item, false);
+        lua_pop(L, 1);
+    }
+}
+
 static int
 luaA_drawin_set_animation(lua_State *L, drawin_t *d)
 {
@@ -1375,23 +1459,14 @@ luaA_drawin_set_animation(lua_State *L, drawin_t *d)
     lua_call(L, 3, 2);
     bool foreign = lua_toboolean(L, -1);
     lua_pop(L, 1);
-    struct widget_transition transition = {0};
-    if (!foreign && lua_istable(L, -1)) {
-        lua_getfield(L, -1, "visible");
-        lua_newtable(L);
-        lua_pushvalue(L, -2);
-        lua_setfield(L, -2, "transition");
-        bool ok = widget_read_transition(L, lua_gettop(L), &transition);
-        lua_pop(L, 2);
-        if (!ok) return luaL_error(L, "animation.visible has an invalid transition");
-    }
     d->animation_disabled = lua_isboolean(L, -1) && !lua_toboolean(L, -1);
     int ref = lua_isnil(L, -1) ? LUA_NOREF : luaL_ref(L, LUA_REGISTRYINDEX);
     if (ref == LUA_NOREF) lua_pop(L, 1);
     luaL_unref(L, LUA_REGISTRYINDEX, d->animation_ref);
     d->animation_ref = ref;
     d->animation_foreign = foreign;
-    d->animation = transition;
+    d->animation = (struct widget_transition){0};
+    drawin_resolve_animation(L, value - 2, d, true);
     declare_mark_all_dirty();
     luaA_object_emit_signal(L, -3, "property::animation", 0);
     return 0;
