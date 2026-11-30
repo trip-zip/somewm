@@ -2029,6 +2029,8 @@ void
 client_visibility_changed(void)
 {
 	declare_mark_all_dirty();
+	foreach(client, globalconf.clients)
+		window_client_sync_suspended(*client);
 	client_t *c = globalconf.focus.client;
 	if (c && !client_isvisible(c))
 		client_unfocus(c, false);
@@ -2576,11 +2578,6 @@ client_set_minimized(lua_State *L, int cidx, bool s)
 		if (c->node)
 			c->node->hidden = c->minimized || c->hidden;
 		client_visibility_changed();
-
-		/* xdg state is not set here. property::minimized below reaches
-		 * arrange(), which calls client_set_suspended() - one configure
-		 * carrying suspended and the new size together, instead of a bare
-		 * suspended change a frame ahead of the size. */
 
 		if(c->toplevel_handle)
 			wlr_foreign_toplevel_handle_v1_set_minimized(c->toplevel_handle, s);
@@ -3360,6 +3357,13 @@ luaA_client_get__committed_size(lua_State *L, client_t *c)
     lua_setfield(L, -2, "width");
     lua_pushinteger(L, c->committed_height);
     lua_setfield(L, -2, "height");
+    return 1;
+}
+
+static int
+luaA_client_get__suspended(lua_State *L, client_t *c)
+{
+    lua_pushboolean(L, window_client_suspended(c));
     return 1;
 }
 
@@ -4979,6 +4983,7 @@ client_class_setup(lua_State *L)
         { "_scene_layer", NULL, (lua_class_propfunc_t) luaA_client_get__scene_layer, NULL },
         { "_x11_configure", NULL, (lua_class_propfunc_t) luaA_client_get_x11_configure, NULL },
         { "_committed_size", NULL, (lua_class_propfunc_t) luaA_client_get__committed_size, NULL },
+        { "_suspended", NULL, (lua_class_propfunc_t) luaA_client_get__suspended, NULL },
         { "screen", NULL, (lua_class_propfunc_t) luaA_client_get_screen, (lua_class_propfunc_t) luaA_client_set_screen },
         { "shadow", (lua_class_propfunc_t) luaA_client_set_shadow, (lua_class_propfunc_t) luaA_client_get_shadow, (lua_class_propfunc_t) luaA_client_set_shadow },
         { "shape", (lua_class_propfunc_t) luaA_client_set_shape, (lua_class_propfunc_t) luaA_client_get_shape, (lua_class_propfunc_t) luaA_client_set_shape },

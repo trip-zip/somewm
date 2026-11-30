@@ -81,6 +81,7 @@ local steps = {
         -- Wait for client 2 to be gone
         if #client.get() <= 1 then
             io.stderr:write("[TEST] Client 2 closed\n")
+            assert(c1._suspended, "Minimized client 1 should be suspended")
             return true
         end
         return nil
@@ -91,6 +92,7 @@ local steps = {
         io.stderr:write("[TEST] Restoring client 1...\n")
         c1.minimized = false
         assert(not c1.minimized, "Client 1 should be unminimized")
+        assert(not c1._suspended, "Restored client 1 should not be suspended")
         return true
     end,
 
