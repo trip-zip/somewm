@@ -87,5 +87,7 @@ void window_track_surfaces(void);
 void window_surface_sweep(Monitor *, bool remove_all);
 void window_surface_frame_done(Monitor *, const struct timespec *);
 bool window_surface_visible(struct wlr_surface *);
+void window_client_sync_suspended(Client *);
+bool window_client_suspended(Client *);
 
 #endif /* WINDOW_H */
