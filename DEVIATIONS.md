@@ -35,7 +35,7 @@ This document tracks all known differences between somewm and AwesomeWM. These e
 - SomeWM performs in-process Lua hot-reload: tears down the Lua VM, rebuilds it from `rc.lua`, and reattaches existing clients
 - wlroots, the scene graph, and client surfaces are untouched during reload
 - The old Lua state is closed, so a module must release what it registered with GLib or GDBus when `"exit"` is emitted, or its callback outlives the state it points into
-- A source sweep in C and an LD_PRELOAD closure guard (`lgi_closure_guard.so`) back that contract up and report when it is broken. The sweep destroys any GLib source the closed state still owned, so it never dispatches; the guard cannot do the same, since libffi reads a closure's `cif` (which lives in the closed state) before the guard is entered
+- A source sweep in C and an LD_PRELOAD closure guard (`lgi_closure_guard.so`) back that contract up and report when it is broken. The sweep destroys any GLib source the closed state still owned, so it never dispatches; the guard keeps a copy of each wrapped closure’s call interface so libffi can dispatch it safely and the guard can drop callbacks from closed states
 
 **Window Visibility Timing**
 - X11: `xcb_map_window()` maps immediately, content shows when ready

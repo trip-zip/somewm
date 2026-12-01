@@ -4812,9 +4812,9 @@ luaA_lgi_guard_mark_ready(void)
  * on "exit" (see lua/gears/timer.lua), so on a config that honours the
  * contract this finds nothing, and the count below says so on every reload.
  * A non-zero count names a module that did not release what it registered:
- * the source holds an lgi ffi closure, and closing the state frees the cif
- * that closure was prepared with, so the next dispatch crashes inside libffi
- * before any guard can intervene.
+ * a source can hold an lgi ffi closure after its Lua state has closed.
+ * Sweeping those sources prevents repeated dispatch and also protects
+ * configurations running without the closure guard.
  *
  * The config-timeout path is the exception that keeps this here. It aborts a
  * state mid-execution and cannot emit "exit" at all, so nothing releases and

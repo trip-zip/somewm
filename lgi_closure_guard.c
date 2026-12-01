@@ -6,12 +6,9 @@
  * from previous Lua states become no-ops instead of SEGVing, and each
  * generation says so once.
  *
- * A canary, not a safety net, and the difference matters. It can only speak
- * once libffi has already walked the closure's cif to marshal the call, and
- * that cif lives in the Lua state: close the state and the walk reads freed
- * memory, killing the process before the wrapper below is ever entered. What
- * actually keeps a state's callbacks from outliving it is every module
- * releasing what it registered on "exit"; a block here means one did not.
+ * Libffi marshals the call before entering the wrapper, so the closure
+ * keeps its own copy of the call interface and its types. Modules still
+ * need to release their registrations on "exit".
  *
  * Build: shared_library in meson.build
  * Usage: LD_PRELOAD=/usr/local/lib/liblgi_closure_guard.so somewm
@@ -84,7 +81,38 @@ typedef struct {
 	void (*real_fn)(ffi_cif *, void *, void **, void *);
 	void *real_user_data;
 	gint generation;
+	ffi_cif cif;
+	ffi_cif *original_cif;
+	GPtrArray *type_storage;
 } LgiGuardWrapper;
+
+/* Both the argument array and nested type descriptions can belong to Lua. */
+static ffi_type *
+guard_copy_type(LgiGuardWrapper *w, const ffi_type *type)
+{
+	ffi_type *copy = g_new(ffi_type, 1);
+	*copy = *type;
+	g_ptr_array_add(w->type_storage, copy);
+
+	if (type->elements) {
+		size_t count = 0;
+		while (type->elements[count])
+			count++;
+		copy->elements = g_new0(ffi_type *, count + 1);
+		g_ptr_array_add(w->type_storage, copy->elements);
+		for (size_t i = 0; i < count; i++)
+			copy->elements[i] = guard_copy_type(w, type->elements[i]);
+	}
+	return copy;
+}
+
+static void
+guard_wrapper_free(gpointer data)
+{
+	LgiGuardWrapper *w = data;
+	g_ptr_array_unref(w->type_storage);
+	g_free(w);
+}
 
 /* Closures wrapped and not yet freed, keyed by the address libffi was given.
  * The counters above only ever grow, so they cannot answer the question a
@@ -206,7 +234,7 @@ lgi_guard_callback(ffi_cif *cif, void *ret, void **args, void *user_data)
 				"callback from generation %d (ready %d); a "
 				"module did not release what it registered "
 				"on \"exit\"\n", w->generation, ready);
-		if (ret && cif->rtype && cif->rtype->size > 0)
+		if (ret && cif->rtype->type != FFI_TYPE_VOID)
 			memset(ret, 0, cif->rtype->size);
 		return;
 	}
@@ -214,12 +242,12 @@ lgi_guard_callback(ffi_cif *cif, void *ret, void **args, void *user_data)
 	/* Validate Lgi internal state before dispatch */
 	if (!lgi_closure_is_valid(w->real_user_data)) {
 		g_atomic_int_add(&lgi_guard_blocked, 1);
-		if (ret && cif->rtype && cif->rtype->size > 0)
+		if (ret && cif->rtype->type != FFI_TYPE_VOID)
 			memset(ret, 0, cif->rtype->size);
 		return;
 	}
 
-	w->real_fn(cif, ret, args, w->real_user_data);
+	w->real_fn(w->original_cif, ret, args, w->real_user_data);
 }
 
 /* ================================================================
@@ -279,22 +307,33 @@ ffi_prep_closure_loc_impl(ffi_closure *closure, ffi_cif *cif,
 	if (!is_lgi_function(fun))
 		return real_ffi_prep(closure, cif, fun, user_data, codeloc);
 
-	LgiGuardWrapper *w = malloc(sizeof(*w));
-	if (!w)
-		return real_ffi_prep(closure, cif, fun, user_data, codeloc);
+	LgiGuardWrapper *w = g_new(LgiGuardWrapper, 1);
+	w->type_storage = g_ptr_array_new_with_free_func(g_free);
+	w->original_cif = cif;
+	w->cif = *cif;
+	w->cif.rtype = guard_copy_type(w, cif->rtype);
+	w->cif.arg_types = g_new(ffi_type *, cif->nargs);
+	g_ptr_array_add(w->type_storage, w->cif.arg_types);
+	for (unsigned int i = 0; i < cif->nargs; i++)
+		w->cif.arg_types[i] = guard_copy_type(w, cif->arg_types[i]);
 
 	w->real_fn = fun;
 	w->real_user_data = user_data;
 	w->generation = g_atomic_int_get(&lgi_guard_generation);
-	g_atomic_int_add(&lgi_guard_wrapped, 1);
+	ffi_status status = real_ffi_prep(closure, &w->cif, lgi_guard_callback, w, codeloc);
+	if (status != FFI_OK) {
+		guard_wrapper_free(w);
+		return status;
+	}
 
+	g_atomic_int_add(&lgi_guard_wrapped, 1);
 	g_mutex_lock(&live_lock);
 	if (!live_closures)
-		live_closures = g_hash_table_new_full(NULL, NULL, NULL, free);
+		live_closures = g_hash_table_new_full(NULL, NULL, NULL, guard_wrapper_free);
 	g_hash_table_insert(live_closures, closure, w);
 	g_mutex_unlock(&live_lock);
 
-	return real_ffi_prep(closure, cif, lgi_guard_callback, w, codeloc);
+	return status;
 }
 
 static void (*real_ffi_closure_free)(void *) = NULL;
