@@ -287,6 +287,7 @@ static inline bool session_is_locked(void) {
 /*
  * Hot-reload support - listener management for in-process Lua state rebuild
  */
+extern struct wl_list unmapped_clients;
 void client_remove_all_listeners(client_t *c);
 void client_reregister_listeners(client_t *c);
 void client_set_node_data(client_t *c, void *ptr);

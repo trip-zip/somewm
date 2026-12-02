@@ -168,6 +168,8 @@ struct client_t
     shadow_config_t *shadow_config;
     /** Shadow scene nodes */
     shadow_nodes_t shadow;
+    /** XWayland clients waiting to map again after being unmanaged. */
+    struct wl_list unmapped_link;
     /** Wayland listeners */
     struct wl_listener initial_commit; /* For initial XDG commit before scene surface exists */
     struct wl_listener commit;         /* For subsequent commits after scene surface exists */

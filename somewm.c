@@ -3832,7 +3832,9 @@ client_scene_node_destroy(Client* c) {
 	 * destroyed recursively along with it. */
 	wlr_scene_node_destroy(&c->scene->node);
 	c->scene = NULL;
+	c->scene_surface = NULL;
 	c->popups = NULL;
+	memset(c->border, 0, sizeof(c->border));
 }
 
 /** Check if idle is effectively inhibited (for Lua API and idle timers). */
@@ -3915,6 +3917,8 @@ some_push_idle_inhibitors(lua_State *L)
 	return 1;
 }
 
+struct wl_list unmapped_clients = { &unmapped_clients, &unmapped_clients };
+
 /** Remove all wl_listeners from a client.
  * Extracted from destroynotify's cleanup path. Handles XDG vs XWayland,
  * mapped vs unmapped states, decoration, and foreign_toplevel listeners.
@@ -3928,6 +3932,10 @@ client_remove_all_listeners(client_t *c)
 	wl_list_remove(&c->request_fullscreen.link);
 #ifdef XWAYLAND
 	if (c->client_type != XDGShell) {
+		if (c->unmapped_link.next) {
+			wl_list_remove(&c->unmapped_link);
+			c->unmapped_link.next = c->unmapped_link.prev = NULL;
+		}
 		wl_list_remove(&c->activate.link);
 		wl_list_remove(&c->associate.link);
 		wl_list_remove(&c->configure.link);
@@ -3995,10 +4003,13 @@ client_reregister_listeners(client_t *c)
 		LISTEN(&xsurface->events.set_hints, &c->set_hints, sethints);
 		LISTEN(&xsurface->events.set_title, &c->set_title, updatetitle);
 
-		/* If mapped (has surface association), register map/unmap */
-		if (c->scene && xsurface->surface) {
+		/* An associated surface may exist before it maps. */
+		if (xsurface->surface) {
 			LISTEN(&xsurface->surface->events.map, &c->map, mapnotify);
 			LISTEN(&xsurface->surface->events.unmap, &c->unmap, unmapnotify);
+		} else {
+			c->map.link.next = c->map.link.prev = NULL;
+			c->unmap.link.next = c->unmap.link.prev = NULL;
 		}
 	} else
 #endif
@@ -5166,6 +5177,10 @@ mapnotify(struct wl_listener *listener, void *data)
 	 * from arrays and invalidated window, but kept the Lua reference alive.
 	 * Restore the client to a manageable state before proceeding. */
 	if (c->client_type == X11 && c->window == XCB_NONE) {
+		if (c->unmapped_link.next) {
+			wl_list_remove(&c->unmapped_link);
+			c->unmapped_link.next = c->unmapped_link.prev = NULL;
+		}
 		c->window = c->surface.xwayland->window_id;
 		c->bw = client_is_unmanaged(c) ? 0 : get_border_width();
 		client_array_push(&globalconf.clients, c);
@@ -7842,6 +7857,10 @@ unmapnotify(struct wl_listener *listener, void *data)
 		 * which is what emits "unfocus" + property::active=false.
 		 * destroynotify() will see client already removed from array and skip. */
 		client_unmanage(c, CLIENT_UNMANAGE_UNMAP);
+#ifdef XWAYLAND
+		if (c->client_type == X11)
+			wl_list_insert(&unmapped_clients, &c->unmapped_link);
+#endif
 	}
 
 	/* Remove commit listener before destroying scene - only registered for XDG clients.
@@ -8712,6 +8731,8 @@ dissociatex11(struct wl_listener *listener, void *data)
 	Client *c = wl_container_of(listener, c, dissociate);
 	wl_list_remove(&c->map.link);
 	wl_list_remove(&c->unmap.link);
+	c->map.link.next = c->map.link.prev = NULL;
+	c->unmap.link.next = c->unmap.link.prev = NULL;
 }
 
 void
