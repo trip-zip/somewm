@@ -12,9 +12,9 @@
  *
  * --eager requests the lock surfaces in the same flush as the lock, before
  * `locked` arrives (Quickshell does this); by default they follow `locked`
- * (swaylock does this).
+ * (swaylock does this). --no-surfaces locks without creating any lock surface.
  *
- * Usage: test-session-lock-client [--unlock] [--eager]
+ * Usage: test-session-lock-client [--unlock] [--eager | --no-surfaces]
  */
 
 #include <errno.h>
@@ -54,6 +54,7 @@ static bool g_running = true;
 static bool g_unlock = false;
 static bool g_locked = false;
 static bool g_eager = false;
+static bool g_no_surfaces = false;
 
 static void handle_sigterm(int sig) {
     (void)sig;
@@ -145,7 +146,7 @@ static void lock_locked(void *data, struct ext_session_lock_v1 *lock) {
     g_locked = true;
     printf("locked\n");
     fflush(stdout);
-    if (!g_eager)
+    if (!g_eager && !g_no_surfaces)
         create_lock_surfaces();
 }
 
@@ -263,6 +264,8 @@ int main(int argc, char **argv) {
             unlock_on_term = true;
         else if (strcmp(argv[i], "--eager") == 0)
             g_eager = true;
+        else if (strcmp(argv[i], "--no-surfaces") == 0)
+            g_no_surfaces = true;
 
     signal(SIGTERM, handle_sigterm);
     signal(SIGINT, handle_sigterm);
@@ -287,7 +290,7 @@ int main(int argc, char **argv) {
 
     g_lock = ext_session_lock_manager_v1_lock(g_manager);
     ext_session_lock_v1_add_listener(g_lock, &lock_listener, NULL);
-    if (g_eager)
+    if (g_eager && !g_no_surfaces)
         create_lock_surfaces(); /* flushes the lock with them */
     else
         wl_display_flush(g_display);
