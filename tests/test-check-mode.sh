@@ -734,6 +734,523 @@ test_xproperty_register_stays_warning() {
 }
 test_xproperty_register_stays_warning
 
+# === Group 10: Removed and Changed API Detection ===
+
+test_removed_20_modules_and_shims() {
+    local name="removed_20_modules_and_shims"
+    local cfg
+    cfg=$(write_config "rem_20_mod.lua" 'local awful = require("awful")
+local gears = require("gears")
+local wibox = require("wibox")
+local _level = awesome.api_level
+gears.wallpaper.maximized("x.png")
+awful.util.spawn("kitty")
+awful.rules.rules = {}
+local m = wibox.layout.margin()
+return _level, m')
+    run_check "$cfg"
+    assert_exit "$name" 2 || return
+    assert_contains "$name" "awesome.api_level - removed in somewm 2.0" || return
+    assert_contains "$name" "gears.wallpaper - removed in somewm 2.0" || return
+    assert_contains "$name" "awful.util - removed in somewm 2.0" || return
+    assert_contains "$name" "awful.rules - removed in somewm 2.0" || return
+    assert_contains "$name" "wibox.layout.margin - removed in somewm 2.0" || return
+    assert_contains "$name" "https://somewm.org/docs/2.0/getting-started/upgrading-from-1.4#wallpapers-modules-and-helper-functions" || return
+    pass "$name"
+}
+test_removed_20_modules_and_shims
+
+test_removed_20_naughty_core() {
+    local name="removed_20_naughty_core"
+    local cfg
+    cfg=$(write_config "rem_20_naughty.lua" 'local naughty = require("naughty")
+naughty.notify({ text = "hi" })
+naughty.suspend()
+naughty.destroy(nil)
+local r = naughty.notificationClosedReason.dismissedByUser
+return r')
+    run_check "$cfg"
+    assert_exit "$name" 2 || return
+    assert_contains "$name" "naughty.notify() - removed in somewm 2.0" || return
+    assert_contains "$name" "naughty.suspend() - removed in somewm 2.0" || return
+    assert_contains "$name" "naughty.destroy() - removed in somewm 2.0" || return
+    assert_contains "$name" "naughty.notificationClosedReason - removed in somewm 2.0" || return
+    assert_contains "$name" "dismissedByUser - removed in somewm 2.0" || return
+    assert_contains "$name" "https://somewm.org/docs/reference/naughty#removed-functions" || return
+    pass "$name"
+}
+test_removed_20_naughty_core
+
+test_removed_20_client_signals() {
+    local name="removed_20_client_signals"
+    local cfg
+    cfg=$(write_config "rem_20_sig.lua" 'client.connect_signal("manage", function() end)
+client.connect_signal('\''unmanage'\'', function() end)')
+    run_check "$cfg"
+    assert_exit "$name" 1 || return
+    assert_contains "$name" "client 'manage' signal - removed in somewm 2.0" || return
+    assert_contains "$name" "client 'unmanage' signal - removed in somewm 2.0" || return
+    assert_contains "$name" "https://somewm.org/docs/2.0/getting-started/upgrading-from-1.4#client-lifecycle-handlers" || return
+    pass "$name"
+}
+test_removed_20_client_signals
+
+test_removed_20_tag_and_client_wrappers() {
+    local name="removed_20_tag_and_client_wrappers"
+    local cfg
+    cfg=$(write_config "rem_20_wrap.lua" 'local awful = require("awful")
+awful.tag.setmwfact(0.6)
+awful.client.floating.toggle()')
+    run_check "$cfg"
+    assert_exit "$name" 2 || return
+    assert_contains "$name" "awful.tag.setmwfact() - removed in somewm 2.0" || return
+    assert_contains "$name" "awful.client.floating.toggle() - removed in somewm 2.0" || return
+    pass "$name"
+}
+test_removed_20_tag_and_client_wrappers
+
+test_removed_20_aliases_and_misc() {
+    local name="removed_20_aliases_and_misc"
+    local cfg
+    cfg=$(write_config "rem_20_alias.lua" 'local gears = require("gears")
+local menubar = require("menubar")
+client.add_signal("custom")
+gears.filesystem.mkdir("/tmp/x")
+menubar.get()
+local l = {}
+l:ajust_ratio(1, 0.1, 0.2, 0.3)
+local _d = l:get_dimension()
+return _d')
+    run_check "$cfg"
+    assert_exit "$name" 2 || return
+    assert_contains "$name" "add_signal() - removed in somewm 2.0" || return
+    assert_contains "$name" "gears.filesystem.mkdir - removed in somewm 2.0" || return
+    assert_contains "$name" "menubar.get() - removed in somewm 2.0" || return
+    assert_contains "$name" "wibox.layout.ratio:ajust_ratio - removed in somewm 2.0" || return
+    assert_contains "$name" "wibox.layout.grid:get_dimension() - removed in somewm 2.0" || return
+    assert_contains "$name" "https://somewm.org/docs/2.0/getting-started/upgrading-from-1.4#removed-deprecated-aliases" || return
+    pass "$name"
+}
+test_removed_20_aliases_and_misc
+
+test_removed_21_custom_widget_painters() {
+    local name="removed_21_custom_widget_painters"
+    local cfg
+    cfg=$(write_config "rem_21_paint.lua" 'local base = require("wibox.widget.base")
+local w = base.make_widget()
+function w:draw() end
+function w:layout() end
+return w')
+    run_check "$cfg"
+    assert_exit "$name" 1 || return
+    assert_contains "$name" "widget :draw() method - removed in somewm 2.1" || return
+    assert_contains "$name" "widget :layout() method - removed in somewm 2.1" || return
+    assert_contains "$name" "https://somewm.org/docs/guides/custom-widgets" || return
+    pass "$name"
+}
+test_removed_21_custom_widget_painters
+
+test_removed_21_drawing_and_classes() {
+    local name="removed_21_drawing_and_classes"
+    local cfg
+    cfg=$(write_config "rem_21_cls.lua" 'local awful = require("awful")
+local wibox = require("wibox")
+local ruled = require("ruled")
+local base = require("wibox.widget.base")
+local h = wibox.hierarchy.new()
+local _lw = base.layout_widget()
+local _img = wibox.widget.draw_to_image_surface
+local _b = wibox.container.border
+awesome.systray()
+local tb = wibox.widget.textbox()
+local _gh = tb:get_height_for_width(100)
+awful.client.shape.update.all()
+local _cb = ruled.client.completed_with_payload_callback
+awesome.start_animation()
+return h, _lw, _img, _b, _gh, _cb')
+    run_check "$cfg"
+    assert_exit "$name" 2 || return
+    assert_contains "$name" "wibox.hierarchy - removed in somewm 2.1" || return
+    assert_contains "$name" "wibox.widget.base.layout_widget - removed in somewm 2.1" || return
+    assert_contains "$name" "wibox.widget.draw_to_image_surface - removed in somewm 2.1" || return
+    assert_contains "$name" "wibox.container.border - removed in somewm 2.1" || return
+    assert_contains "$name" "awesome.systray - removed in somewm 2.1" || return
+    assert_contains "$name" "textbox:get_height_for_width() - removed in somewm 2.1" || return
+    assert_contains "$name" "awful.client.shape - removed in somewm 2.1" || return
+    assert_contains "$name" "ruled.client.completed_with_payload_callback - removed in somewm 2.1" || return
+    assert_contains "$name" "awesome.start_animation - removed in somewm 2.1" || return
+    assert_contains "$name" "https://somewm.org/docs/reference/deviations#removed-apis-and-properties" || return
+    assert_contains "$name" "https://somewm.org/docs/guides/animation" || return
+    pass "$name"
+}
+test_removed_21_drawing_and_classes
+
+test_removed_21_properties_and_theme_vars() {
+    local name="removed_21_properties_and_theme_vars"
+    local cfg
+    cfg=$(write_config "rem_21_props.lua" 'local theme = {}
+theme.slider_bar_border_width = 2
+local opts = { minimum_column_width = 50, ticks_gap = 2, shape_border = true }
+local carousel = {}
+carousel.scroll_duration = 0.2
+return theme, opts, carousel')
+    run_check "$cfg"
+    assert_exit "$name" 1 || return
+    assert_contains "$name" "beautiful.slider_bar_border_width - removed in somewm 2.1" || return
+    assert_contains "$name" "grid.minimum_column_width - removed in somewm 2.1" || return
+    assert_contains "$name" "progressbar.ticks_gap - removed in somewm 2.1" || return
+    assert_contains "$name" "drawin.shape_border - removed in somewm 2.1" || return
+    assert_contains "$name" "carousel.scroll_duration - removed in somewm 2.1" || return
+    pass "$name"
+}
+test_removed_21_properties_and_theme_vars
+
+test_changed_warnings() {
+    local name="changed_warnings"
+    local cfg
+    cfg=$(write_config "chg_warn.lua" 'local c = {}
+c.shape_bounding = nil
+local _i = c.client_shape_input
+local s = { clip_directional = false }
+local theme = { shadow_clip = false }
+local w = { bgimage = function() end }
+return c, _i, s, theme, w')
+    run_check "$cfg"
+    assert_exit "$name" 1 || return
+    assert_contains "$name" "shape_bounding - ignored in somewm 2.1" || return
+    assert_contains "$name" "client_shape_input - removed in 1.4.3 and always nil" || return
+    assert_contains "$name" "shadow clip_directional - ignored since somewm 2.0.1" || return
+    assert_contains "$name" "beautiful.shadow_clip - ignored since somewm 2.0.1" || return
+    assert_contains "$name" "bgimage function - not drawn in somewm 2.1" || return
+    assert_contains "$name" "https://somewm.org/docs/reference/shadows" || return
+    assert_contains "$name" "https://somewm.org/docs/guides/wibar-background-image" || return
+    pass "$name"
+}
+test_changed_warnings
+
+test_changed_info() {
+    local name="changed_info"
+    local cfg
+    cfg=$(write_config "chg_info.lua" 'local wibox = require("wibox")
+local _la = require("somewm.layout_animation")
+local tb = { wrap = "char" }
+local t = wibox.container.tile
+local r = wibox.container.rotate
+local m = wibox.container.mirror
+return _la, tb, t, r, m')
+    run_check "$cfg"
+    # Info findings do not fail the default warning check level.
+    assert_exit "$name" 0 || return
+    assert_contains "$name" "INFO:" || return
+    assert_contains "$name" "textbox wrap = \"char\" - wraps at words in somewm 2.1" || return
+    assert_contains "$name" "wibox.container.tile - draws one copy in somewm 2.1" || return
+    assert_contains "$name" "wibox.container.rotate - behavior changed in somewm 2.1" || return
+    assert_contains "$name" "wibox.container.mirror - behavior changed in somewm 2.1" || return
+    assert_contains "$name" "somewm.layout_animation - deprecated in somewm 2.1" || return
+    assert_contains "$name" "https://somewm.org/docs/reference/deviations#widget-restrictions" || return
+    pass "$name"
+}
+test_changed_info
+
+# === Group 11: Look-alike Negatives, Sample, and Suppression ===
+
+test_lookalike_naughty_live() {
+    local name="lookalike_naughty_live"
+    local cfg
+    cfg=$(write_config "la_naughty.lua" 'local naughty = require("naughty")
+naughty.notification({ message = "hi" })
+naughty.suspended = true
+naughty.destroy_all_notifications()')
+    run_check "$cfg"
+    assert_exit "$name" 0 || return
+    assert_contains "$name" "No compatibility issues found" || return
+    pass "$name"
+}
+test_lookalike_naughty_live
+
+test_lookalike_request_signals() {
+    local name="lookalike_request_signals"
+    local cfg
+    cfg=$(write_config "la_req_sig.lua" 'client.connect_signal("request::manage", function() end)
+client.connect_signal("request::unmanage", function() end)')
+    run_check "$cfg"
+    assert_exit "$name" 0 || return
+    assert_contains "$name" "No compatibility issues found" || return
+    pass "$name"
+}
+test_lookalike_request_signals
+
+test_lookalike_widget_keys_not_methods() {
+    local name="lookalike_widget_keys_not_methods"
+    local cfg
+    cfg=$(write_config "la_keys.lua" 'local wibox = require("wibox")
+local opts = {
+    fit = true,
+    draw = false,
+    layout = wibox.layout.fixed.horizontal,
+}
+return opts')
+    run_check "$cfg"
+    assert_exit "$name" 0 || return
+    assert_contains "$name" "No compatibility issues found" || return
+    pass "$name"
+}
+test_lookalike_widget_keys_not_methods
+
+test_lookalike_shape_and_border_live() {
+    local name="lookalike_shape_and_border_live"
+    local cfg
+    cfg=$(write_config "la_shape.lua" 'local gears = require("gears")
+local w = { shape_border_width = 2, shape_border_color = "#ffffff" }
+w.shape_border_width = 3
+gears.surface.apply_shape_bounding(w, gears.shape.rounded_rect)
+return w')
+    run_check "$cfg"
+    assert_exit "$name" 0 || return
+    assert_contains "$name" "No compatibility issues found" || return
+    pass "$name"
+}
+test_lookalike_shape_and_border_live
+
+test_lookalike_rule_source_and_misc() {
+    local name="lookalike_rule_source_and_misc"
+    local cfg
+    cfg=$(write_config "la_misc.lua" 'local awful = require("awful")
+local ruled = require("ruled")
+local wibox = require("wibox")
+local menubar = require("menubar")
+ruled.client.add_rule_source("custom", function() end, {}, {"awful.rules"})
+local lay = awful.layout.suit.tile
+local w = { bgimage = "/tmp/bg.png" }
+local h = { get_dimensions = function() return 10, 10 end }
+local _w, _h = h:get_dimensions()
+local tb = wibox.widget.textbox("hi")
+local _pw = tb:get_preferred_size()
+local _tw = menubar.utils.compute_text_width("hi")
+return lay, w, _w, _h, _pw, _tw')
+    run_check "$cfg"
+    assert_exit "$name" 0 || return
+    assert_contains "$name" "No compatibility issues found" || return
+    pass "$name"
+}
+test_lookalike_rule_source_and_misc
+
+test_lookalike_theme_vars_report_once() {
+    local name="lookalike_theme_vars_report_once"
+    local cfg
+    cfg=$(write_config "la_theme.lua" 'local theme = {}
+theme.slider_handle_margins = 4
+theme.checkbox_check_border_color = "#ffffff"
+return theme')
+    run_check "$cfg"
+    assert_exit "$name" 1 || return
+    assert_contains "$name" "beautiful.slider_handle_margins - removed in somewm 2.1" || return
+    assert_not_contains "$name" "slider.handle_margins - removed in somewm 2.1" || return
+    assert_contains "$name" "beautiful.checkbox_check_border_color - removed in somewm 2.1" || return
+    assert_not_contains "$name" "checkbox.check_border_color - removed in somewm 2.1" || return
+    pass "$name"
+}
+test_lookalike_theme_vars_report_once
+
+test_removed_names_sample() {
+    local name="removed_names_sample"
+    local cfg
+    cfg=$(write_config "sample_removed.lua" 'local awful = require("awful")
+local naughty = require("naughty")
+local wibox = require("wibox")
+local gears = require("gears")
+local base = require("wibox.widget.base")
+naughty.notify({ text = "hi" })                               -- 1
+awful.util.spawn("kitty")                                     -- 2
+gears.wallpaper.maximized("x.png")                            -- 3
+local w = base.make_widget()
+function w:fit(ctx, width, height)                            -- 4
+    return base.fit_widget(self, ctx, self.child, width, height)  -- 5
+end
+client.connect_signal("manage", function(c) end)              -- 6
+local b = wibox.container.border                              -- 7')
+    run_check "$cfg"
+    assert_exit "$name" 2 || return
+    assert_contains "$name" "sample_removed.lua:6 - naughty.notify() - removed in somewm 2.0" || return
+    assert_contains "$name" "sample_removed.lua:7 - awful.util - removed in somewm 2.0" || return
+    assert_contains "$name" "sample_removed.lua:8 - gears.wallpaper - removed in somewm 2.0" || return
+    assert_contains "$name" "sample_removed.lua:10 - widget :fit() method - removed in somewm 2.1" || return
+    assert_contains "$name" "sample_removed.lua:11 - wibox.widget.base.fit_widget - removed in somewm 2.1" || return
+    assert_contains "$name" "sample_removed.lua:13 - client 'manage' signal - removed in somewm 2.0" || return
+    assert_contains "$name" "sample_removed.lua:14 - wibox.container.border - removed in somewm 2.1" || return
+    pass "$name"
+}
+test_removed_names_sample
+
+test_removed_comment_and_ignore_report_nothing() {
+    local name="removed_comment_and_ignore_report_nothing"
+    local cfg
+    cfg=$(write_config "rem_ignore.lua" 'local awful = require("awful")
+-- naughty.notify({ text = "hi" })
+awful.util.spawn("kitty") -- somewm:ignore')
+    run_check "$cfg"
+    assert_exit "$name" 0 || return
+    assert_contains "$name" "No compatibility issues found" || return
+    pass "$name"
+}
+test_removed_comment_and_ignore_report_nothing
+
+test_removed_21_field_form_painters() {
+    local name="removed_21_field_form_painters"
+    local cfg
+    cfg=$(write_config "rem_21_field_paint.lua" 'local wibox = require("wibox")
+local widget = wibox.widget.base.make_widget()
+widget.fit = function(_, _, w, h) return w, h end
+widget.draw = function(_, _, cr, w, h) cr:paint() end
+
+local other = wibox.widget {
+    fit = function(_, _, w, h) return w, h end,
+    draw = function(_, _, cr, w, h) cr:paint() end,
+    layout = wibox.widget.base.make_widget,
+}
+return widget, other')
+    run_check "$cfg"
+    assert_exit "$name" 1 || return
+    assert_contains "$name" "rem_21_field_paint.lua:3 - widget :fit() method - removed in somewm 2.1" || return
+    assert_contains "$name" "rem_21_field_paint.lua:4 - widget :draw() method - removed in somewm 2.1" || return
+    assert_contains "$name" "rem_21_field_paint.lua:7 - widget :fit() method - removed in somewm 2.1" || return
+    assert_contains "$name" "rem_21_field_paint.lua:8 - widget :draw() method - removed in somewm 2.1" || return
+    assert_contains "$name" "https://somewm.org/docs/guides/custom-widgets" || return
+    assert_not_contains "$name" "widget :layout() method" || return
+    pass "$name"
+}
+test_removed_21_field_form_painters
+
+test_lookalike_field_form_painters() {
+    local name="lookalike_field_form_painters"
+    local cfg
+    cfg=$(write_config "la_field_paint.lua" 'local obj = {
+    outfit = function() end,
+    redraw = function() end,
+    on_draw = function() end,
+    layout = function() end,
+}
+return obj')
+    run_check "$cfg"
+    assert_exit "$name" 0 || return
+    assert_contains "$name" "No compatibility issues found" || return
+    pass "$name"
+}
+test_lookalike_field_form_painters
+
+# === Group 12: Relative Requires ===
+
+test_relative_require_scanned() {
+    local name="relative_require_scanned"
+    local cfg
+    cfg=$(write_config "rel/rc.lua" 'local lib = require("lib")
+return lib')
+    write_config "rel/lib/init.lua" 'local sub = require(... .. ".sub")
+local other = require((...) .. '\''.other'\'')
+return { sub = sub, other = other }' >/dev/null
+    write_config "rel/lib/sub.lua" 'local gears = require("gears")
+gears.wallpaper.maximized("x.png")' >/dev/null
+    write_config "rel/lib/other.lua" 'local awful = require("awful")
+-- padding
+awful.util.spawn("kitty")' >/dev/null
+    run_check "$cfg"
+    assert_contains "$name" "rel/lib/sub.lua:2 - gears.wallpaper - removed in somewm 2.0" || return
+    assert_contains "$name" "rel/lib/other.lua:3 - awful.util - removed in somewm 2.0" || return
+    assert_not_contains "$name" "not found on this system" || return
+    pass "$name"
+}
+test_relative_require_scanned
+
+# The config file was not required under any name, so ... names nothing.
+test_relative_require_in_config_skipped() {
+    local name="relative_require_in_config_skipped"
+    local cfg
+    cfg=$(write_config "relself/rc.lua" 'local x = require(... .. ".x")
+return x')
+    write_config "relself/x.lua" 'local gears = require("gears")
+gears.wallpaper.maximized("x.png")' >/dev/null
+    run_check "$cfg"
+    assert_exit "$name" 0 || return
+    assert_contains "$name" "No compatibility issues found" || return
+    pass "$name"
+}
+test_relative_require_in_config_skipped
+
+# A relative name only grows, so the way back up is a plain require.
+test_relative_require_cycle_ends() {
+    local name="relative_require_cycle_ends"
+    local cfg hits
+    cfg=$(write_config "relcyc/rc.lua" 'require("cyc")')
+    write_config "relcyc/cyc/init.lua" 'local gears = require("gears")
+gears.wallpaper.maximized("x.png")
+return require(... .. ".peer")' >/dev/null
+    write_config "relcyc/cyc/peer.lua" 'local awful = require("awful")
+awful.util.spawn("kitty")
+return require("cyc")' >/dev/null
+    run_check "$cfg"
+    hits=$(echo "$CHECK_STDOUT" | grep -c "cyc/init.lua:2 - gears.wallpaper")
+    if [ "$hits" -ne 1 ]; then
+        fail "$name" "expected 1 cyc/init.lua finding, got $hits"
+        return
+    fi
+    hits=$(echo "$CHECK_STDOUT" | grep -c "cyc/peer.lua:2 - awful.util")
+    if [ "$hits" -ne 1 ]; then
+        fail "$name" "expected 1 cyc/peer.lua finding, got $hits"
+        return
+    fi
+    pass "$name"
+}
+test_relative_require_cycle_ends
+
+# The walk used to record at most 100 files and scan any later file again on
+# every path that reached it. Missing modules are not deduplicated, so tail.lua
+# shows the second scan.
+test_many_modules_each_reported_once() {
+    local name="many_modules_each_reported_once"
+    local cfg i requires="" hits
+    for i in $(seq 1 120); do
+        requires="${requires}require(... .. \".m$i\")
+"
+        write_config "relmany/many/m$i.lua" 'gears.wallpaper.maximized("x.png")' >/dev/null
+    done
+    requires="${requires}require(... .. \".tail\")
+require(... .. \".tail\")"
+    write_config "relmany/many/tail.lua" 'require("absent_module_xyz")' >/dev/null
+    write_config "relmany/many/init.lua" "$requires" >/dev/null
+    cfg=$(write_config "relmany/rc.lua" 'require("many")')
+    run_check "$cfg"
+    hits=$(echo "$CHECK_STDOUT" | grep -E "many/m[0-9]+\.lua:1 - gears.wallpaper" | sort -u | wc -l)
+    if [ "$hits" -ne 120 ]; then
+        fail "$name" "expected 120 modules reported, got $hits"
+        return
+    fi
+    hits=$(echo "$CHECK_STDOUT" | grep -cE "many/m[0-9]+\.lua:1 - gears.wallpaper")
+    if [ "$hits" -ne 120 ]; then
+        fail "$name" "expected 120 findings, got $hits"
+        return
+    fi
+    hits=$(echo "$CHECK_STDOUT" | grep -c "absent_module_xyz")
+    if [ "$hits" -ne 1 ]; then
+        fail "$name" "expected tail.lua scanned once, got $hits reports"
+        return
+    fi
+    pass "$name"
+}
+test_many_modules_each_reported_once
+
+test_relative_require_outside_config_not_scanned() {
+    local name="relative_require_outside_config_not_scanned"
+    local cfg
+    cfg=$(write_config "relout/rc.lua" 'require("outlib")')
+    write_config "relout/outlib/init.lua" 'return require(... .. ".ext")' >/dev/null
+    write_config "relout_lib/outlib/ext.lua" 'gears.wallpaper.maximized("x.png")' >/dev/null
+    LUA_PATH="$TMP_DIR/relout_lib/?.lua;;" run_check "$cfg"
+    assert_exit "$name" 0 || return
+    assert_contains "$name" "No compatibility issues found" || return
+    pass "$name"
+}
+test_relative_require_outside_config_not_scanned
+
 # === Summary ===
 
 echo ""

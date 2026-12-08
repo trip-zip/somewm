@@ -18,6 +18,14 @@ dofile(assert(os.getenv("SOMEWM_TEST_BASE_RC"),
 
 require("deepmod")
 
+-- A module whose files are reached by requires relative to its own name.
+require("rellib")
+
+-- In the config file ... names no module, so this call is not followed.
+if false then
+    require(... .. ".relself")
+end
+
 -- A library the scanner can now resolve, but must not read: findings in
 -- somewm's own Lua are not the user's to fix.
 require("awful")

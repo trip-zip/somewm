@@ -24,6 +24,12 @@ check_log_count hr-prescan "but the lookalike name was not" "xsettingsd" 0
 check_log hr-prescan "the scanner reached the required module" "deepmod.lua"
 check_log hr-prescan "and reported the pattern it found there" \
     "GDK initialization deadlock"
+check_log hr-prescan "it followed require(... .. \".sub\")" "rellib/sub.lua:3"
+check_log hr-prescan "and require((...) .. '.other')" "rellib/other.lua:2"
+check_log_count hr-prescan "a module that requires its parent back is read once" \
+    "rellib/peer.lua:3" 1
+check_log_count hr-prescan "a relative require in rc.lua itself is not followed" \
+    "relself.lua" 0
 check_log_count hr-prescan "but not into somewm's own libraries" "awful/client.lua" 0
 check_log_count hr-prescan "no config was skipped" "Skipping this config" 0
 
