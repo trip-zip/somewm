@@ -28,6 +28,7 @@ All notable changes to somewm will be documented in this file.
 - `ui.box` x and y are offsets from its parent screen. Moving a box keeps its screen parent.
 - A button release binding fires on the wibox or window that got the press, wherever the pointer is when the button comes up. A release whose press was on the desktop fires root bindings only over the desktop.
 - Root button bindings match modifiers exactly, like wibox and client bindings. `awful.button({ }, ...)` on the desktop no longer fires while a modifier is held. Use `{ "Any" }` for a binding that ignores modifiers.
+- `somewm --check` reports removed and changed API names with their replacements and docs links. A config that uses a removed name now exits 1 or 2. Both `--check` and the X11 warning at startup also scan the files a module loads with `require(... .. "name")`.
 
 ### Fixed
 

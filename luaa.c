@@ -3480,34 +3480,120 @@ typedef struct {
 
 /* Where the long-form explanations live. Update the version on a backport. */
 #define SOMEWM_DOCS_MIGRATING "https://somewm.org/docs/1.4/getting-started/migrating"
+#define SOMEWM_DOCS_CUSTOM_WIDGETS "https://somewm.org/docs/guides/custom-widgets"
+#define SOMEWM_DOCS_ANIMATION "https://somewm.org/docs/guides/animation"
+#define SOMEWM_DOCS_BGIMAGE "https://somewm.org/docs/guides/wibar-background-image"
+#define SOMEWM_DOCS_SHADOWS "https://somewm.org/docs/reference/shadows"
+#define SOMEWM_DOCS_NAUGHTY_REMOVED "https://somewm.org/docs/reference/naughty#removed-functions"
+#define SOMEWM_DOCS_REMOVED_21 "https://somewm.org/docs/reference/deviations#removed-apis-and-properties"
+#define SOMEWM_DOCS_WIDGET_RESTRICTIONS "https://somewm.org/docs/reference/deviations#widget-restrictions"
+#define SOMEWM_DOCS_UPGRADING_21_VISUAL "https://somewm.org/docs/getting-started/upgrading-from-2.0#what-you-will-see"
+#define SOMEWM_DOCS_UPGRADING_20_LIFECYCLE "https://somewm.org/docs/2.0/getting-started/upgrading-from-1.4#client-lifecycle-handlers"
+#define SOMEWM_DOCS_UPGRADING_20_MODULES "https://somewm.org/docs/2.0/getting-started/upgrading-from-1.4#wallpapers-modules-and-helper-functions"
+#define SOMEWM_DOCS_UPGRADING_20_API_LEVEL "https://somewm.org/docs/2.0/getting-started/upgrading-from-1.4#api-levels-and-less-common-aliases"
+#define SOMEWM_DOCS_UPGRADING_20_OTHER "https://somewm.org/docs/2.0/getting-started/upgrading-from-1.4#other-removed-apis"
+#define SOMEWM_DOCS_UPGRADING_20_ALIASES "https://somewm.org/docs/2.0/getting-started/upgrading-from-1.4#removed-deprecated-aliases"
 
-/** Anchor on the migration page for a pattern, or NULL if it has no section.
- * Keyed on the description so the quote variants of a pattern share an entry.
+static bool
+str_ends_with(const char *str, const char *suffix)
+{
+	size_t slen = strlen(str);
+	size_t suflen = strlen(suffix);
+	return slen >= suflen && strcmp(str + slen - suflen, suffix) == 0;
+}
+
+/** Documentation URL for a pattern, or NULL if it has no section.
+ * Keyed on the description so quote and spelling variants share an entry.
  * \param description Pattern description
- * \return Anchor without the leading '#', or NULL
+ * \return Full documentation URL, or NULL
  */
 static const char *
-pattern_doc_anchor(const char *description)
+pattern_doc_url(const char *description)
 {
-	static const struct { const char *desc, *anchor; } docs[] = {
-		{"lgi.require(\"Gtk\") - GTK loading (partially mitigated)", "gtkgdk-via-lgi"},
-		{"lgi.require('Gtk') - GTK loading (partially mitigated)", "gtkgdk-via-lgi"},
-		{"lgi.require(\"Gdk\") - GDK initialization deadlock", "gtkgdk-via-lgi"},
-		{"lgi.require('Gdk') - GDK initialization deadlock", "gtkgdk-via-lgi"},
-		{"Gtk.Application - GTK app inside the compositor", "running-a-gtk-app"},
-		{"Gtk.main() - GTK main loop inside the compositor", "running-a-gtk-app"},
-		{"Gtk.IconTheme.get_default() - returns nil", "icon-theme-lookups"},
-		{"xrdb Xresources loading", "xresources-and-xrdb"},
-		{"awesome.get_xproperty() - not defined", "x11-properties"},
-		{"awesome.set_xproperty() - not defined", "x11-properties"},
-		{"awesome.register_xproperty() - does nothing", "x11-properties"},
+	static const struct { const char *desc, *url; } docs[] = {
+		{"lgi.require(\"Gtk\") - GTK loading (partially mitigated)", SOMEWM_DOCS_MIGRATING "#gtkgdk-via-lgi"},
+		{"lgi.require('Gtk') - GTK loading (partially mitigated)", SOMEWM_DOCS_MIGRATING "#gtkgdk-via-lgi"},
+		{"lgi.require(\"Gdk\") - GDK initialization deadlock", SOMEWM_DOCS_MIGRATING "#gtkgdk-via-lgi"},
+		{"lgi.require('Gdk') - GDK initialization deadlock", SOMEWM_DOCS_MIGRATING "#gtkgdk-via-lgi"},
+		{"Gtk.Application - GTK app inside the compositor", SOMEWM_DOCS_MIGRATING "#running-a-gtk-app"},
+		{"Gtk.main() - GTK main loop inside the compositor", SOMEWM_DOCS_MIGRATING "#running-a-gtk-app"},
+		{"Gtk.IconTheme.get_default() - returns nil", SOMEWM_DOCS_MIGRATING "#icon-theme-lookups"},
+		{"xrdb Xresources loading", SOMEWM_DOCS_MIGRATING "#xresources-and-xrdb"},
+		{"awesome.get_xproperty() - not defined", SOMEWM_DOCS_MIGRATING "#x11-properties"},
+		{"awesome.set_xproperty() - not defined", SOMEWM_DOCS_MIGRATING "#x11-properties"},
+		{"awesome.register_xproperty() - does nothing", SOMEWM_DOCS_MIGRATING "#x11-properties"},
+		/* Removed in 2.0: specific sections */
+		{"awesome.api_level - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_API_LEVEL},
+		{"naughty.notify() - removed in somewm 2.0", SOMEWM_DOCS_NAUGHTY_REMOVED},
+		{"naughty.suspend() - removed in somewm 2.0", SOMEWM_DOCS_NAUGHTY_REMOVED},
+		{"naughty.resume() - removed in somewm 2.0", SOMEWM_DOCS_NAUGHTY_REMOVED},
+		{"naughty.toggle() - removed in somewm 2.0", SOMEWM_DOCS_NAUGHTY_REMOVED},
+		{"naughty.is_suspended() - removed in somewm 2.0", SOMEWM_DOCS_NAUGHTY_REMOVED},
+		{"naughty.destroy() - removed in somewm 2.0", SOMEWM_DOCS_NAUGHTY_REMOVED},
+		{"naughty.getById() - removed in somewm 2.0", SOMEWM_DOCS_NAUGHTY_REMOVED},
+		{"naughty.reset_timeout() - removed in somewm 2.0", SOMEWM_DOCS_NAUGHTY_REMOVED},
+		{"naughty.replace_text() - removed in somewm 2.0", SOMEWM_DOCS_NAUGHTY_REMOVED},
+		{"client 'manage' signal - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_LIFECYCLE},
+		{"client 'unmanage' signal - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_LIFECYCLE},
+		{"_key module - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_OTHER},
+		{"add_signal() - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_OTHER},
+		{"awful.ipc.remove_subscriber - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_OTHER},
+		{"gears.debug.deprecate_class - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_OTHER},
+		{"naughty.notificationClosedReason - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_ALIASES},
+		{"dismissedByUser - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_ALIASES},
+		{"dismissedByCommand - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_ALIASES},
+		{"client 'marked' signal - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_ALIASES},
+		{"client 'unmarked' signal - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_ALIASES},
+		{"awful.screen.getdistance_sq - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_ALIASES},
+		{"awful.screen.padding - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_ALIASES},
+		{"awful.mouse.client.dragtotag - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_ALIASES},
+		{"awful.mouse.client.corner - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_ALIASES},
+		{"awful.mouse.client_under_pointer - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_ALIASES},
+		{"awful.key.execute - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_ALIASES},
+		{"menubar.get() - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_ALIASES},
+		{"recolor_titlebar_normal - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_ALIASES},
+		{"recolor_titlebar_focus - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_ALIASES},
+		{"gears.filesystem.mkdir - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_ALIASES},
+		{"gears.filesystem.get_dir - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_ALIASES},
+		{"wibox.layout.ratio:ajust_ratio - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_ALIASES},
+		{"wibox.layout.ratio:ajust_widget_ratio - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_ALIASES},
+		{"wibox.layout.grid:get_dimension() - removed in somewm 2.0", SOMEWM_DOCS_UPGRADING_20_ALIASES},
+		/* Removed in 2.1: custom widgets and animation */
+		{"widget :fit() method - removed in somewm 2.1", SOMEWM_DOCS_CUSTOM_WIDGETS},
+		{"widget :draw() method - removed in somewm 2.1", SOMEWM_DOCS_CUSTOM_WIDGETS},
+		{"widget :layout() method - removed in somewm 2.1", SOMEWM_DOCS_CUSTOM_WIDGETS},
+		{"widget :before_draw_children() method - removed in somewm 2.1", SOMEWM_DOCS_CUSTOM_WIDGETS},
+		{"widget :after_draw_children() method - removed in somewm 2.1", SOMEWM_DOCS_CUSTOM_WIDGETS},
+		{"awesome.start_animation - removed in somewm 2.1", SOMEWM_DOCS_ANIMATION},
+		{"carousel.scroll_duration - removed in somewm 2.1", SOMEWM_DOCS_ANIMATION},
+		{"somewm.layout_animation.easing - removed in somewm 2.1", SOMEWM_DOCS_ANIMATION},
+		/* Changed in 2.0.1 and 2.1 */
+		{"shape_bounding - ignored in somewm 2.1", SOMEWM_DOCS_UPGRADING_21_VISUAL},
+		{"shape_clip - ignored in somewm 2.1", SOMEWM_DOCS_UPGRADING_21_VISUAL},
+		{"shape_input - ignored in somewm 2.1", SOMEWM_DOCS_UPGRADING_21_VISUAL},
+		{"client_shape_bounding - always nil in somewm 2.1", SOMEWM_DOCS_UPGRADING_21_VISUAL},
+		{"client_shape_clip - always nil in somewm 2.1", SOMEWM_DOCS_UPGRADING_21_VISUAL},
+		{"client_shape_input - removed in 1.4.3 and always nil", SOMEWM_DOCS_UPGRADING_21_VISUAL},
+		{"shadow clip_directional - ignored since somewm 2.0.1", SOMEWM_DOCS_SHADOWS},
+		{"beautiful.shadow_clip - ignored since somewm 2.0.1", SOMEWM_DOCS_SHADOWS},
+		{"bgimage function - not drawn in somewm 2.1", SOMEWM_DOCS_BGIMAGE},
+		{"textbox wrap = \"char\" - wraps at words in somewm 2.1", SOMEWM_DOCS_WIDGET_RESTRICTIONS},
+		{"wibox.container.tile - draws one copy in somewm 2.1", SOMEWM_DOCS_WIDGET_RESTRICTIONS},
+		{"wibox.container.rotate - behavior changed in somewm 2.1", SOMEWM_DOCS_WIDGET_RESTRICTIONS},
+		{"wibox.container.mirror - behavior changed in somewm 2.1", SOMEWM_DOCS_WIDGET_RESTRICTIONS},
+		{"somewm.layout_animation - deprecated in somewm 2.1", SOMEWM_DOCS_ANIMATION},
 		{NULL, NULL}
 	};
 	int i;
 
 	for (i = 0; docs[i].desc; i++)
 		if (strcmp(description, docs[i].desc) == 0)
-			return docs[i].anchor;
+			return docs[i].url;
+
+	if (str_ends_with(description, " - removed in somewm 2.1"))
+		return SOMEWM_DOCS_REMOVED_21;
+	if (str_ends_with(description, " - removed in somewm 2.0"))
+		return SOMEWM_DOCS_UPGRADING_20_MODULES;
 
 	return NULL;
 }
@@ -3728,6 +3814,582 @@ static const x11_pattern_t x11_patterns[] = {
 	{NULL, NULL, NULL, 0}
 };
 
+/* Removed and changed API patterns scanned only by `somewm --check`.
+ * The startup prescan keeps reading x11_patterns alone so these entries
+ * never print the X11 hang banner or raise the X11 fallback notification. */
+static const x11_pattern_t compat_patterns[] = {
+	/* === Removed in somewm 2.0: modules, globals, and redirect shims === */
+	{"awesome.api_level", "awesome.api_level - removed in somewm 2.0",
+	 "Remove api_level checks; somewm 2.0 fixed behaviors at level 4",
+	 SEVERITY_WARNING},
+	{"gears.wallpaper", "gears.wallpaper - removed in somewm 2.0",
+	 "Use awful.wallpaper instead", SEVERITY_CRITICAL},
+	{"root.wallpaper_cache", "root.wallpaper_cache - removed in somewm 2.0",
+	 "Use awful.wallpaper instead", SEVERITY_CRITICAL},
+	{"awful.util", "awful.util - removed in somewm 2.0",
+	 "Use gears.* or awful.* equivalents (awful.spawn, gears.table.join, gears.filesystem)",
+	 SEVERITY_CRITICAL},
+	/* Dot and require forms avoid matching the "awful.rules" rule-source string. */
+	{"awful.rules.", "awful.rules - removed in somewm 2.0",
+	 "Use ruled.client instead", SEVERITY_CRITICAL},
+	{"require(\"awful.rules\")", "awful.rules - removed in somewm 2.0",
+	 "Use ruled.client instead", SEVERITY_CRITICAL},
+	{"require('awful.rules')", "awful.rules - removed in somewm 2.0",
+	 "Use ruled.client instead", SEVERITY_CRITICAL},
+	{"awful.wibox", "awful.wibox - removed in somewm 2.0",
+	 "Use awful.wibar instead", SEVERITY_CRITICAL},
+	{"awful.ewmh", "awful.ewmh - removed in somewm 2.0",
+	 "Use awful.permissions instead", SEVERITY_CRITICAL},
+	{"awful.widget.graph", "awful.widget.graph - removed in somewm 2.0",
+	 "Use wibox.widget.graph instead", SEVERITY_CRITICAL},
+	{"awful.widget.progressbar", "awful.widget.progressbar - removed in somewm 2.0",
+	 "Use wibox.widget.progressbar instead", SEVERITY_CRITICAL},
+	{"awful.widget.textclock", "awful.widget.textclock - removed in somewm 2.0",
+	 "Use wibox.widget.textclock instead", SEVERITY_CRITICAL},
+	{"wibox.widget.background", "wibox.widget.background - removed in somewm 2.0",
+	 "Use wibox.container.background instead", SEVERITY_CRITICAL},
+	{"wibox.layout.margin", "wibox.layout.margin - removed in somewm 2.0",
+	 "Use wibox.container.margin instead", SEVERITY_CRITICAL},
+	{"wibox.layout.constraint", "wibox.layout.constraint - removed in somewm 2.0",
+	 "Use wibox.container.constraint instead", SEVERITY_CRITICAL},
+	{"wibox.layout.scroll", "wibox.layout.scroll - removed in somewm 2.0",
+	 "Use wibox.container.scroll instead", SEVERITY_CRITICAL},
+	{"wibox.layout.mirror", "wibox.layout.mirror - removed in somewm 2.0",
+	 "Use wibox.container.mirror instead", SEVERITY_CRITICAL},
+	{"wibox.layout.rotate", "wibox.layout.rotate - removed in somewm 2.0",
+	 "Use wibox.container.rotate instead", SEVERITY_CRITICAL},
+
+	/* === Removed in somewm 2.0: naughty.core functions and constants === */
+	{"naughty.notify", "naughty.notify() - removed in somewm 2.0",
+	 "Use naughty.notification({ title = ..., message = ... }) instead",
+	 SEVERITY_CRITICAL},
+	/* Opening paren avoids matching the live naughty.suspended property. */
+	{"naughty.suspend(", "naughty.suspend() - removed in somewm 2.0",
+	 "Set naughty.suspended = true instead", SEVERITY_CRITICAL},
+	{"naughty.resume(", "naughty.resume() - removed in somewm 2.0",
+	 "Set naughty.suspended = false instead", SEVERITY_CRITICAL},
+	{"naughty.toggle(", "naughty.toggle() - removed in somewm 2.0",
+	 "Use naughty.suspended = not naughty.suspended instead",
+	 SEVERITY_CRITICAL},
+	{"naughty.is_suspended", "naughty.is_suspended() - removed in somewm 2.0",
+	 "Read naughty.suspended instead", SEVERITY_CRITICAL},
+	/* Opening paren avoids matching naughty.destroy_all_notifications. */
+	{"naughty.destroy(", "naughty.destroy() - removed in somewm 2.0",
+	 "Call n:destroy(reason) on the notification object instead",
+	 SEVERITY_CRITICAL},
+	{"naughty.getById", "naughty.getById() - removed in somewm 2.0",
+	 "Use naughty.get_by_id(id) instead", SEVERITY_CRITICAL},
+	{"naughty.reset_timeout(", "naughty.reset_timeout() - removed in somewm 2.0",
+	 "Call n:reset_timeout(t) on the notification object instead",
+	 SEVERITY_CRITICAL},
+	{"naughty.replace_text", "naughty.replace_text() - removed in somewm 2.0",
+	 "Set n.title and n.message on the notification object instead",
+	 SEVERITY_CRITICAL},
+	{"naughty.notificationClosedReason", "naughty.notificationClosedReason - removed in somewm 2.0",
+	 "Use naughty.notification_closed_reason instead", SEVERITY_CRITICAL},
+	{"dismissedByUser", "dismissedByUser - removed in somewm 2.0",
+	 "Use naughty.notification_closed_reason.dismissed_by_user instead",
+	 SEVERITY_WARNING},
+	{"dismissedByCommand", "dismissedByCommand - removed in somewm 2.0",
+	 "Use naughty.notification_closed_reason.dismissed_by_command instead",
+	 SEVERITY_WARNING},
+
+	/* === Removed in somewm 2.0: client signals === */
+	{"connect_signal(\"manage\"", "client 'manage' signal - removed in somewm 2.0",
+	 "Use client.connect_signal(\"request::manage\", ...) instead",
+	 SEVERITY_WARNING},
+	{"connect_signal('manage'", "client 'manage' signal - removed in somewm 2.0",
+	 "Use client.connect_signal(\"request::manage\", ...) instead",
+	 SEVERITY_WARNING},
+	{"connect_signal(\"unmanage\"", "client 'unmanage' signal - removed in somewm 2.0",
+	 "Use client.connect_signal(\"request::unmanage\", ...) instead",
+	 SEVERITY_WARNING},
+	{"connect_signal('unmanage'", "client 'unmanage' signal - removed in somewm 2.0",
+	 "Use client.connect_signal(\"request::unmanage\", ...) instead",
+	 SEVERITY_WARNING},
+	{"connect_signal(\"marked\"", "client 'marked' signal - removed in somewm 2.0",
+	 "Connect to \"property::marked\" and check c.marked instead",
+	 SEVERITY_WARNING},
+	{"connect_signal('marked'", "client 'marked' signal - removed in somewm 2.0",
+	 "Connect to \"property::marked\" and check c.marked instead",
+	 SEVERITY_WARNING},
+	{"connect_signal(\"unmarked\"", "client 'unmarked' signal - removed in somewm 2.0",
+	 "Connect to \"property::marked\" and check c.marked instead",
+	 SEVERITY_WARNING},
+	{"connect_signal('unmarked'", "client 'unmarked' signal - removed in somewm 2.0",
+	 "Connect to \"property::marked\" and check c.marked instead",
+	 SEVERITY_WARNING},
+
+	/* === Removed in somewm 2.0: awful.tag functional wrappers === */
+	{"awful.tag.move(", "awful.tag.move() - removed in somewm 2.0",
+	 "Set t.index = new_index instead", SEVERITY_CRITICAL},
+	{"awful.tag.swap(", "awful.tag.swap() - removed in somewm 2.0",
+	 "Call t:swap(other_tag) instead", SEVERITY_CRITICAL},
+	{"awful.tag.delete(", "awful.tag.delete() - removed in somewm 2.0",
+	 "Call t:delete() instead", SEVERITY_CRITICAL},
+	{"awful.tag.gettags", "awful.tag.gettags() - removed in somewm 2.0",
+	 "Read s.tags instead", SEVERITY_CRITICAL},
+	{"awful.tag.setscreen", "awful.tag.setscreen() - removed in somewm 2.0",
+	 "Set t.screen = s instead", SEVERITY_CRITICAL},
+	{"awful.tag.getscreen", "awful.tag.getscreen() - removed in somewm 2.0",
+	 "Read t.screen instead", SEVERITY_CRITICAL},
+	{"awful.tag.selectedlist", "awful.tag.selectedlist() - removed in somewm 2.0",
+	 "Read s.selected_tags instead", SEVERITY_CRITICAL},
+	{"awful.tag.selected(", "awful.tag.selected() - removed in somewm 2.0",
+	 "Read s.selected_tag instead", SEVERITY_CRITICAL},
+	{"awful.tag.setmwfact", "awful.tag.setmwfact() - removed in somewm 2.0",
+	 "Set t.master_width_factor = value instead", SEVERITY_CRITICAL},
+	{"awful.tag.getmwfact", "awful.tag.getmwfact() - removed in somewm 2.0",
+	 "Read t.master_width_factor instead", SEVERITY_CRITICAL},
+	{"awful.tag.setlayout", "awful.tag.setlayout() - removed in somewm 2.0",
+	 "Set t.layout = layout instead", SEVERITY_CRITICAL},
+	{"awful.tag.setvolatile", "awful.tag.setvolatile() - removed in somewm 2.0",
+	 "Set t.volatile = value instead", SEVERITY_CRITICAL},
+	{"awful.tag.getvolatile", "awful.tag.getvolatile() - removed in somewm 2.0",
+	 "Read t.volatile instead", SEVERITY_CRITICAL},
+	{"awful.tag.setgap", "awful.tag.setgap() - removed in somewm 2.0",
+	 "Set t.gap = value instead", SEVERITY_CRITICAL},
+	{"awful.tag.getgap", "awful.tag.getgap() - removed in somewm 2.0",
+	 "Read t.gap instead", SEVERITY_CRITICAL},
+	{"awful.tag.setmfpol", "awful.tag.setmfpol() - removed in somewm 2.0",
+	 "Set t.master_fill_policy = value instead", SEVERITY_CRITICAL},
+	{"awful.tag.getmfpol", "awful.tag.getmfpol() - removed in somewm 2.0",
+	 "Read t.master_fill_policy instead", SEVERITY_CRITICAL},
+	{"awful.tag.setnmaster", "awful.tag.setnmaster() - removed in somewm 2.0",
+	 "Set t.master_count = value instead", SEVERITY_CRITICAL},
+	{"awful.tag.getnmaster", "awful.tag.getnmaster() - removed in somewm 2.0",
+	 "Read t.master_count instead", SEVERITY_CRITICAL},
+	{"awful.tag.seticon", "awful.tag.seticon() - removed in somewm 2.0",
+	 "Set t.icon = value instead", SEVERITY_CRITICAL},
+	{"awful.tag.geticon", "awful.tag.geticon() - removed in somewm 2.0",
+	 "Read t.icon instead", SEVERITY_CRITICAL},
+	{"awful.tag.setncol", "awful.tag.setncol() - removed in somewm 2.0",
+	 "Set t.column_count = value instead", SEVERITY_CRITICAL},
+	{"awful.tag.getncol", "awful.tag.getncol() - removed in somewm 2.0",
+	 "Read t.column_count instead", SEVERITY_CRITICAL},
+	{"awful.tag.getidx", "awful.tag.getidx() - removed in somewm 2.0",
+	 "Read t.index instead", SEVERITY_CRITICAL},
+	{"awful.tag.viewonly", "awful.tag.viewonly() - removed in somewm 2.0",
+	 "Call t:view_only() instead", SEVERITY_CRITICAL},
+	{"awful.tag.withcurrent", "awful.tag.withcurrent() - removed in somewm 2.0",
+	 "Use awful.tag.viewmore(s.selected_tags) instead", SEVERITY_CRITICAL},
+
+	/* === Removed in somewm 2.0: awful.client functional wrappers === */
+	{"awful.client.jumpto", "awful.client.jumpto() - removed in somewm 2.0",
+	 "Call c:jump_to(merge) instead", SEVERITY_CRITICAL},
+	{"awful.client.getmaster", "awful.client.getmaster() - removed in somewm 2.0",
+	 "Use awful.client.visible(s)[1] instead", SEVERITY_CRITICAL},
+	{"awful.client.setmaster", "awful.client.setmaster() - removed in somewm 2.0",
+	 "Call c:to_primary_section() instead", SEVERITY_CRITICAL},
+	{"awful.client.setslave", "awful.client.setslave() - removed in somewm 2.0",
+	 "Call c:to_secondary_section() instead", SEVERITY_CRITICAL},
+	{"awful.client.moveresize", "awful.client.moveresize() - removed in somewm 2.0",
+	 "Call c:relative_move(x, y, w, h) instead", SEVERITY_CRITICAL},
+	{"awful.client.movetotag", "awful.client.movetotag() - removed in somewm 2.0",
+	 "Call c:move_to_tag(target) instead", SEVERITY_CRITICAL},
+	{"awful.client.toggletag", "awful.client.toggletag() - removed in somewm 2.0",
+	 "Call c:toggle_tag(target) instead", SEVERITY_CRITICAL},
+	{"awful.client.movetoscreen", "awful.client.movetoscreen() - removed in somewm 2.0",
+	 "Call c:move_to_screen(s) instead", SEVERITY_CRITICAL},
+	{"awful.client.mark(", "awful.client.mark() - removed in somewm 2.0",
+	 "Set c.marked = true instead", SEVERITY_CRITICAL},
+	{"awful.client.unmark(", "awful.client.unmark() - removed in somewm 2.0",
+	 "Set c.marked = false instead", SEVERITY_CRITICAL},
+	{"awful.client.ismarked", "awful.client.ismarked() - removed in somewm 2.0",
+	 "Read c.marked instead", SEVERITY_CRITICAL},
+	{"awful.client.togglemarked", "awful.client.togglemarked() - removed in somewm 2.0",
+	 "Use c.marked = not c.marked instead", SEVERITY_CRITICAL},
+	{"awful.client.getmarked", "awful.client.getmarked() - removed in somewm 2.0",
+	 "Iterate client.get() and check c.marked instead", SEVERITY_CRITICAL},
+	{"awful.client.floating.set", "awful.client.floating.set() - removed in somewm 2.0",
+	 "Set c.floating = value instead", SEVERITY_CRITICAL},
+	{"awful.client.floating.get", "awful.client.floating.get() - removed in somewm 2.0",
+	 "Read c.floating instead", SEVERITY_CRITICAL},
+	{"awful.client.floating.toggle", "awful.client.floating.toggle() - removed in somewm 2.0",
+	 "Use c.floating = not c.floating instead", SEVERITY_CRITICAL},
+	{"awful.client.isfixed", "awful.client.isfixed() - removed in somewm 2.0",
+	 "Read c.is_fixed instead", SEVERITY_CRITICAL},
+	{"awful.client.dockable.get", "awful.client.dockable.get() - removed in somewm 2.0",
+	 "Read c.dockable instead", SEVERITY_CRITICAL},
+	{"awful.client.dockable.set", "awful.client.dockable.set() - removed in somewm 2.0",
+	 "Set c.dockable = value instead", SEVERITY_CRITICAL},
+	{"awful.client.run_or_raise", "awful.client.run_or_raise() - removed in somewm 2.0",
+	 "Use awful.spawn.single_instance or awful.spawn.raise_or_spawn instead",
+	 SEVERITY_CRITICAL},
+	{"awful.client.get_transient_for_matching", "awful.client.get_transient_for_matching() - removed in somewm 2.0",
+	 "Call c:get_transient_for_matching(matcher) instead", SEVERITY_CRITICAL},
+	{"awful.client.is_transient_for", "awful.client.is_transient_for() - removed in somewm 2.0",
+	 "Call c:is_transient_for(c2) instead", SEVERITY_CRITICAL},
+
+	/* === Removed in somewm 2.0: legacy _key, add_signal, and aliases === */
+	{"_key.bind(", "_key module - removed in somewm 2.0",
+	 "Use awful.key instead", SEVERITY_CRITICAL},
+	{"_key.get_all(", "_key module - removed in somewm 2.0",
+	 "Use awful.key instead", SEVERITY_CRITICAL},
+	{"require(\"_key\")", "_key module - removed in somewm 2.0",
+	 "Use awful.key instead", SEVERITY_CRITICAL},
+	{"require('_key')", "_key module - removed in somewm 2.0",
+	 "Use awful.key instead", SEVERITY_CRITICAL},
+	{".add_signal(", "add_signal() - removed in somewm 2.0",
+	 "Remove add_signal calls; connect handlers directly", SEVERITY_CRITICAL},
+	{":add_signal(", "add_signal() - removed in somewm 2.0",
+	 "Remove add_signal calls; connect handlers directly", SEVERITY_CRITICAL},
+	{"awful.ipc.remove_subscriber", "awful.ipc.remove_subscriber - removed in somewm 2.0",
+	 "Remove this call; the compositor owns subscriber connections",
+	 SEVERITY_CRITICAL},
+	{"gears.debug.deprecate_class", "gears.debug.deprecate_class - removed in somewm 2.0",
+	 "Remove API-level proxy logic", SEVERITY_CRITICAL},
+	{"awful.screen.getdistance_sq", "awful.screen.getdistance_sq - removed in somewm 2.0",
+	 "Call s:get_square_distance(x, y) instead", SEVERITY_CRITICAL},
+	{"awful.screen.padding", "awful.screen.padding - removed in somewm 2.0",
+	 "Use the s.padding property instead", SEVERITY_CRITICAL},
+	{"awful.mouse.client.dragtotag", "awful.mouse.client.dragtotag - removed in somewm 2.0",
+	 "Set awful.mouse.snap.drag_to_tag_enabled and call awful.mouse.client.move(c)",
+	 SEVERITY_CRITICAL},
+	{"awful.mouse.client.corner", "awful.mouse.client.corner - removed in somewm 2.0",
+	 "Use awful.placement.closest_corner instead", SEVERITY_CRITICAL},
+	{"awful.mouse.client_under_pointer", "awful.mouse.client_under_pointer - removed in somewm 2.0",
+	 "Read mouse.current_client instead", SEVERITY_CRITICAL},
+	{"awful.key.execute", "awful.key.execute - removed in somewm 2.0",
+	 "Use awful.keyboard.emulate_key_combination(modifiers, key) instead",
+	 SEVERITY_CRITICAL},
+	{"menubar.get(", "menubar.get() - removed in somewm 2.0",
+	 "Use menubar.refresh(s) instead", SEVERITY_CRITICAL},
+	{"recolor_titlebar_normal", "recolor_titlebar_normal - removed in somewm 2.0",
+	 "Use beautiful.theme_assets.recolor_titlebar(t, c, \"normal\") instead",
+	 SEVERITY_CRITICAL},
+	{"recolor_titlebar_focus", "recolor_titlebar_focus - removed in somewm 2.0",
+	 "Use beautiful.theme_assets.recolor_titlebar(t, c, \"focus\") instead",
+	 SEVERITY_CRITICAL},
+	{"gears.filesystem.mkdir", "gears.filesystem.mkdir - removed in somewm 2.0",
+	 "Use gears.filesystem.make_directories(dir) instead", SEVERITY_CRITICAL},
+	{"gears.filesystem.get_dir", "gears.filesystem.get_dir - removed in somewm 2.0",
+	 "Use gears.filesystem.get_xdg_config_home() .. \"somewm/\" or get_cache_dir()",
+	 SEVERITY_CRITICAL},
+	{":ajust_ratio", "wibox.layout.ratio:ajust_ratio - removed in somewm 2.0",
+	 "Use :adjust_ratio instead", SEVERITY_CRITICAL},
+	{":ajust_widget_ratio", "wibox.layout.ratio:ajust_widget_ratio - removed in somewm 2.0",
+	 "Use :adjust_widget_ratio instead", SEVERITY_CRITICAL},
+	/* Opening paren avoids matching live :get_dimensions() methods. */
+	{":get_dimension(", "wibox.layout.grid:get_dimension() - removed in somewm 2.0",
+	 "Use the row_count and column_count properties instead",
+	 SEVERITY_CRITICAL},
+
+	/* === Removed in somewm 2.1: widget painters, hierarchy, drawing, classes === */
+	/* Colon forms match method definitions/calls; prefixed field forms match
+	 * field assignments without matching outfit, redraw, or on_draw. */
+	{":fit(", "widget :fit() method - removed in somewm 2.1",
+	 "Compose built-in widgets, register a Clay description, or draw to an image surface",
+	 SEVERITY_WARNING},
+	{".fit = function", "widget :fit() method - removed in somewm 2.1",
+	 "Compose built-in widgets, register a Clay description, or draw to an image surface",
+	 SEVERITY_WARNING},
+	{" fit = function", "widget :fit() method - removed in somewm 2.1",
+	 "Compose built-in widgets, register a Clay description, or draw to an image surface",
+	 SEVERITY_WARNING},
+	{"\tfit = function", "widget :fit() method - removed in somewm 2.1",
+	 "Compose built-in widgets, register a Clay description, or draw to an image surface",
+	 SEVERITY_WARNING},
+	{".fit=function", "widget :fit() method - removed in somewm 2.1",
+	 "Compose built-in widgets, register a Clay description, or draw to an image surface",
+	 SEVERITY_WARNING},
+	{" fit=function", "widget :fit() method - removed in somewm 2.1",
+	 "Compose built-in widgets, register a Clay description, or draw to an image surface",
+	 SEVERITY_WARNING},
+	{"\tfit=function", "widget :fit() method - removed in somewm 2.1",
+	 "Compose built-in widgets, register a Clay description, or draw to an image surface",
+	 SEVERITY_WARNING},
+	{":draw(", "widget :draw() method - removed in somewm 2.1",
+	 "Compose built-in widgets, register a Clay description, or draw to an image surface",
+	 SEVERITY_WARNING},
+	{".draw = function", "widget :draw() method - removed in somewm 2.1",
+	 "Compose built-in widgets, register a Clay description, or draw to an image surface",
+	 SEVERITY_WARNING},
+	{" draw = function", "widget :draw() method - removed in somewm 2.1",
+	 "Compose built-in widgets, register a Clay description, or draw to an image surface",
+	 SEVERITY_WARNING},
+	{"\tdraw = function", "widget :draw() method - removed in somewm 2.1",
+	 "Compose built-in widgets, register a Clay description, or draw to an image surface",
+	 SEVERITY_WARNING},
+	{".draw=function", "widget :draw() method - removed in somewm 2.1",
+	 "Compose built-in widgets, register a Clay description, or draw to an image surface",
+	 SEVERITY_WARNING},
+	{" draw=function", "widget :draw() method - removed in somewm 2.1",
+	 "Compose built-in widgets, register a Clay description, or draw to an image surface",
+	 SEVERITY_WARNING},
+	{"\tdraw=function", "widget :draw() method - removed in somewm 2.1",
+	 "Compose built-in widgets, register a Clay description, or draw to an image surface",
+	 SEVERITY_WARNING},
+	{":layout(", "widget :layout() method - removed in somewm 2.1",
+	 "Compose built-in widgets, register a Clay description, or draw to an image surface",
+	 SEVERITY_WARNING},
+	{"before_draw_children", "widget :before_draw_children() method - removed in somewm 2.1",
+	 "Compose built-in widgets, register a Clay description, or draw to an image surface",
+	 SEVERITY_WARNING},
+	{"after_draw_children", "widget :after_draw_children() method - removed in somewm 2.1",
+	 "Compose built-in widgets, register a Clay description, or draw to an image surface",
+	 SEVERITY_WARNING},
+	{"wibox.hierarchy", "wibox.hierarchy - removed in somewm 2.1",
+	 "No replacement; inspect solved widget boxes with screen.inspector or somewm-client clay tree",
+	 SEVERITY_CRITICAL},
+	{"get_matrix_to_parent", "wibox.hierarchy:get_matrix_to_parent - removed in somewm 2.1",
+	 "wibox.hierarchy was removed; inspect widget boxes with screen.inspector or somewm-client clay tree",
+	 SEVERITY_CRITICAL},
+	{"get_matrix_to_device", "wibox.hierarchy:get_matrix_to_device - removed in somewm 2.1",
+	 "wibox.hierarchy was removed; inspect widget boxes with screen.inspector or somewm-client clay tree",
+	 SEVERITY_CRITICAL},
+	{"get_matrix_from_parent", "wibox.hierarchy:get_matrix_from_parent - removed in somewm 2.1",
+	 "wibox.hierarchy was removed; inspect widget boxes with screen.inspector or somewm-client clay tree",
+	 SEVERITY_CRITICAL},
+	{"get_matrix_from_device", "wibox.hierarchy:get_matrix_from_device - removed in somewm 2.1",
+	 "wibox.hierarchy was removed; inspect widget boxes with screen.inspector or somewm-client clay tree",
+	 SEVERITY_CRITICAL},
+	{"get_draw_extents", "wibox.hierarchy:get_draw_extents - removed in somewm 2.1",
+	 "wibox.hierarchy was removed; inspect widget boxes with screen.inspector or somewm-client clay tree",
+	 SEVERITY_CRITICAL},
+	{".fit_widget(", "wibox.widget.base.fit_widget - removed in somewm 2.1",
+	 "Use wibox layouts and containers; Clay computes widget geometry",
+	 SEVERITY_CRITICAL},
+	{".layout_widget(", "wibox.widget.base.layout_widget - removed in somewm 2.1",
+	 "Use wibox layouts and containers; Clay computes widget geometry",
+	 SEVERITY_CRITICAL},
+	{".place_widget_at(", "wibox.widget.base.place_widget_at - removed in somewm 2.1",
+	 "Use wibox layouts and containers; Clay computes widget geometry",
+	 SEVERITY_CRITICAL},
+	{".place_widget_via_matrix(", "wibox.widget.base.place_widget_via_matrix - removed in somewm 2.1",
+	 "Use wibox layouts and containers; Clay computes widget geometry",
+	 SEVERITY_CRITICAL},
+	{".rect_to_device_geometry(", "wibox.widget.base.rect_to_device_geometry - removed in somewm 2.1",
+	 "Use wibox layouts and containers; Clay computes widget geometry",
+	 SEVERITY_CRITICAL},
+	{"no_parent_I_know_what_I_am_doing", "wibox.widget.base.no_parent_I_know_what_I_am_doing - removed in somewm 2.1",
+	 "Remove it; base.fit_widget and base.layout_widget were removed",
+	 SEVERITY_WARNING},
+	{"draw_to_cairo_context", "wibox.widget.draw_to_cairo_context - removed in somewm 2.1",
+	 "Use root.content(), screen.content, or somewm-client screenshot instead",
+	 SEVERITY_CRITICAL},
+	{"draw_to_image_surface", "wibox.widget.draw_to_image_surface - removed in somewm 2.1",
+	 "Use root.content(), screen.content, or somewm-client screenshot instead",
+	 SEVERITY_CRITICAL},
+	{"draw_to_svg_file", "wibox.widget.draw_to_svg_file - removed in somewm 2.1",
+	 "Use root.content(), screen.content, or somewm-client screenshot instead",
+	 SEVERITY_CRITICAL},
+	{":to_widget(", "wibox:to_widget() - removed in somewm 2.1",
+	 "Use root.content(), screen.content, or somewm-client screenshot instead",
+	 SEVERITY_CRITICAL},
+	{":save_to_svg(", "wibox:save_to_svg() - removed in somewm 2.1",
+	 "Use root.content(), screen.content, or somewm-client screenshot instead",
+	 SEVERITY_CRITICAL},
+	{"wibox.container.border", "wibox.container.border - removed in somewm 2.1",
+	 "Use wibox.container.background with border_width, border_color, and shape",
+	 SEVERITY_CRITICAL},
+	{"awesome.systray", "awesome.systray - removed in somewm 2.1",
+	 "Use wibox.widget.systray instead", SEVERITY_CRITICAL},
+	{"get_height_for_width", "textbox:get_height_for_width() - removed in somewm 2.1",
+	 "Clay wraps and sizes text automatically; give the popup a maximum_width",
+	 SEVERITY_CRITICAL},
+	{"awful.client.shape", "awful.client.shape - removed in somewm 2.1",
+	 "Use client.shape instead", SEVERITY_CRITICAL},
+	{"completed_with_payload_callback", "ruled.client.completed_with_payload_callback - removed in somewm 2.1",
+	 "Use ruled.client.execute instead", SEVERITY_CRITICAL},
+	{"awesome.start_animation", "awesome.start_animation - removed in somewm 2.1",
+	 "Use object .animation policies or widget:animate{} instead",
+	 SEVERITY_CRITICAL},
+
+	/* === Removed in somewm 2.1: specific retired properties and theme vars === */
+	{"minimum_column_width", "grid.minimum_column_width - removed in somewm 2.1",
+	 "Remove it; setting minimum_column_width on wibox.layout.grid is ignored",
+	 SEVERITY_WARNING},
+	{"inner_fill_strategy", "ratio.inner_fill_strategy - removed in somewm 2.1",
+	 "Remove it; setting inner_fill_strategy on wibox.layout.ratio is ignored",
+	 SEVERITY_WARNING},
+	{"stretch_horizontally", "background.stretch_horizontally - removed in somewm 2.1",
+	 "Remove it; children fill wibox.container.background automatically",
+	 SEVERITY_WARNING},
+	{"stretch_vertically", "background.stretch_vertically - removed in somewm 2.1",
+	 "Remove it; children fill wibox.container.background automatically",
+	 SEVERITY_WARNING},
+	{"horizontal_crop", "tile.horizontal_crop - removed in somewm 2.1",
+	 "Remove it; setting horizontal_crop on wibox.container.tile is ignored",
+	 SEVERITY_WARNING},
+	{"vertical_crop", "tile.vertical_crop - removed in somewm 2.1",
+	 "Remove it; setting vertical_crop on wibox.container.tile is ignored",
+	 SEVERITY_WARNING},
+	{"ticks_gap", "progressbar.ticks_gap - removed in somewm 2.1",
+	 "Remove it; setting ticks_gap on wibox.widget.progressbar is ignored",
+	 SEVERITY_WARNING},
+	/* Prefix forms avoid matching slider_handle_margins on the same line. */
+	{".handle_margins", "slider.handle_margins - removed in somewm 2.1",
+	 "Remove it; setting handle_margins on wibox.widget.slider is ignored",
+	 SEVERITY_WARNING},
+	{" handle_margins", "slider.handle_margins - removed in somewm 2.1",
+	 "Remove it; setting handle_margins on wibox.widget.slider is ignored",
+	 SEVERITY_WARNING},
+	{"\thandle_margins", "slider.handle_margins - removed in somewm 2.1",
+	 "Remove it; setting handle_margins on wibox.widget.slider is ignored",
+	 SEVERITY_WARNING},
+	{"empty_cell_mode", "calendar.empty_cell_mode - removed in somewm 2.1",
+	 "Remove it; setting empty_cell_mode on wibox.widget.calendar is ignored",
+	 SEVERITY_WARNING},
+	/* Prefix forms avoid matching checkbox_check_* theme variables on the same line. */
+	{".check_border_color", "checkbox.check_border_color - removed in somewm 2.1",
+	 "Remove it; wibox.widget.checkbox draws its check with shape",
+	 SEVERITY_WARNING},
+	{" check_border_color", "checkbox.check_border_color - removed in somewm 2.1",
+	 "Remove it; wibox.widget.checkbox draws its check with shape",
+	 SEVERITY_WARNING},
+	{"\tcheck_border_color", "checkbox.check_border_color - removed in somewm 2.1",
+	 "Remove it; wibox.widget.checkbox draws its check with shape",
+	 SEVERITY_WARNING},
+	{".check_border_width", "checkbox.check_border_width - removed in somewm 2.1",
+	 "Remove it; wibox.widget.checkbox draws its check with shape",
+	 SEVERITY_WARNING},
+	{" check_border_width", "checkbox.check_border_width - removed in somewm 2.1",
+	 "Remove it; wibox.widget.checkbox draws its check with shape",
+	 SEVERITY_WARNING},
+	{"\tcheck_border_width", "checkbox.check_border_width - removed in somewm 2.1",
+	 "Remove it; wibox.widget.checkbox draws its check with shape",
+	 SEVERITY_WARNING},
+	{".check_shape", "checkbox.check_shape - removed in somewm 2.1",
+	 "Use shape on wibox.widget.checkbox instead", SEVERITY_WARNING},
+	{" check_shape", "checkbox.check_shape - removed in somewm 2.1",
+	 "Use shape on wibox.widget.checkbox instead", SEVERITY_WARNING},
+	{"\tcheck_shape", "checkbox.check_shape - removed in somewm 2.1",
+	 "Use shape on wibox.widget.checkbox instead", SEVERITY_WARNING},
+	{"radialprogressbar_paddings", "beautiful.radialprogressbar_paddings - removed in somewm 2.1",
+	 "Remove this theme variable; radialprogressbar paddings was removed",
+	 SEVERITY_WARNING},
+	{"slider_bar_border_color", "beautiful.slider_bar_border_color - removed in somewm 2.1",
+	 "Remove this theme variable; slider bar_border_color was removed",
+	 SEVERITY_WARNING},
+	{"slider_bar_border_width", "beautiful.slider_bar_border_width - removed in somewm 2.1",
+	 "Remove this theme variable; slider bar_border_width was removed",
+	 SEVERITY_WARNING},
+	{"slider_handle_margins", "beautiful.slider_handle_margins - removed in somewm 2.1",
+	 "Remove this theme variable; slider handle_margins was removed",
+	 SEVERITY_WARNING},
+	{"calendar_empty_color", "beautiful.calendar_empty_color - removed in somewm 2.1",
+	 "Remove this theme variable; calendar empty_color was removed",
+	 SEVERITY_WARNING},
+	{"checkbox_check_border_color", "beautiful.checkbox_check_border_color - removed in somewm 2.1",
+	 "Remove this theme variable; checkbox check_border_color was removed",
+	 SEVERITY_WARNING},
+	{"checkbox_check_border_width", "beautiful.checkbox_check_border_width - removed in somewm 2.1",
+	 "Remove this theme variable; checkbox check_border_width was removed",
+	 SEVERITY_WARNING},
+	{"checkbox_check_shape", "beautiful.checkbox_check_shape - removed in somewm 2.1",
+	 "Remove this theme variable; use checkbox shape instead",
+	 SEVERITY_WARNING},
+	{"uncovered_areas_color", "awful.wallpaper.uncovered_areas_color - removed in somewm 2.1",
+	 "Remove it; the root wallpaper shows in uncovered areas",
+	 SEVERITY_WARNING},
+	{".scroll_duration", "carousel.scroll_duration - removed in somewm 2.1",
+	 "Use beautiful.animation_layout_duration or somewm.animation.layout_duration instead",
+	 SEVERITY_WARNING},
+	{"layout_animation.easing", "somewm.layout_animation.easing - removed in somewm 2.1",
+	 "Remove it; use somewm.animation built-in easing curves instead",
+	 SEVERITY_WARNING},
+	/* Trailing delimiter avoids matching live shape_border_width and shape_border_color. */
+	{".shape_border ", "drawin.shape_border - removed in somewm 2.1",
+	 "Remove it; the renderer draws shaped wibox borders from border_width and border_color",
+	 SEVERITY_WARNING},
+	{".shape_border=", "drawin.shape_border - removed in somewm 2.1",
+	 "Remove it; the renderer draws shaped wibox borders from border_width and border_color",
+	 SEVERITY_WARNING},
+	{".shape_border\n", "drawin.shape_border - removed in somewm 2.1",
+	 "Remove it; the renderer draws shaped wibox borders from border_width and border_color",
+	 SEVERITY_WARNING},
+	{" shape_border =", "drawin.shape_border - removed in somewm 2.1",
+	 "Remove it; the renderer draws shaped wibox borders from border_width and border_color",
+	 SEVERITY_WARNING},
+	{"\tshape_border =", "drawin.shape_border - removed in somewm 2.1",
+	 "Remove it; the renderer draws shaped wibox borders from border_width and border_color",
+	 SEVERITY_WARNING},
+
+	/* === Changed in somewm 2.0.1 and 2.1 === */
+	/* Prefix forms avoid matching gears.surface.apply_shape_bounding and client_shape_*. */
+	{".shape_bounding", "shape_bounding - ignored in somewm 2.1",
+	 "Use client.shape or wibox.shape instead; mask properties are ignored",
+	 SEVERITY_WARNING},
+	{" shape_bounding =", "shape_bounding - ignored in somewm 2.1",
+	 "Use client.shape or wibox.shape instead; mask properties are ignored",
+	 SEVERITY_WARNING},
+	{"\tshape_bounding =", "shape_bounding - ignored in somewm 2.1",
+	 "Use client.shape or wibox.shape instead; mask properties are ignored",
+	 SEVERITY_WARNING},
+	{".shape_clip", "shape_clip - ignored in somewm 2.1",
+	 "Use client.shape or wibox.shape instead (or wibox.layout.stack for unclipped children)",
+	 SEVERITY_WARNING},
+	{" shape_clip =", "shape_clip - ignored in somewm 2.1",
+	 "Use client.shape or wibox.shape instead (or wibox.layout.stack for unclipped children)",
+	 SEVERITY_WARNING},
+	{"\tshape_clip =", "shape_clip - ignored in somewm 2.1",
+	 "Use client.shape or wibox.shape instead (or wibox.layout.stack for unclipped children)",
+	 SEVERITY_WARNING},
+	{".shape_input", "shape_input - ignored in somewm 2.1",
+	 "Use client.shape or wibox.shape instead; mask properties are ignored",
+	 SEVERITY_WARNING},
+	{" shape_input =", "shape_input - ignored in somewm 2.1",
+	 "Use client.shape or wibox.shape instead; mask properties are ignored",
+	 SEVERITY_WARNING},
+	{"\tshape_input =", "shape_input - ignored in somewm 2.1",
+	 "Use client.shape or wibox.shape instead; mask properties are ignored",
+	 SEVERITY_WARNING},
+	{"client_shape_bounding", "client_shape_bounding - always nil in somewm 2.1",
+	 "Always reads nil; use client.shape instead", SEVERITY_WARNING},
+	{"client_shape_clip", "client_shape_clip - always nil in somewm 2.1",
+	 "Always reads nil; use client.shape instead", SEVERITY_WARNING},
+	{"client_shape_input", "client_shape_input - removed in 1.4.3 and always nil",
+	 "Always reads nil; use client.shape instead", SEVERITY_WARNING},
+	{"clip_directional", "shadow clip_directional - ignored since somewm 2.0.1",
+	 "Remove it; shadows fade on every side without directional clipping",
+	 SEVERITY_WARNING},
+	{"shadow_clip", "beautiful.shadow_clip - ignored since somewm 2.0.1",
+	 "Remove it; shadows fade on every side without directional clipping",
+	 SEVERITY_WARNING},
+	{"bgimage = function", "bgimage function - not drawn in somewm 2.1",
+	 "Pass an image path or cairo surface instead; bgimage functions are not drawn",
+	 SEVERITY_WARNING},
+	{"bgimage=function", "bgimage function - not drawn in somewm 2.1",
+	 "Pass an image path or cairo surface instead; bgimage functions are not drawn",
+	 SEVERITY_WARNING},
+	{":set_bgimage(function", "bgimage function - not drawn in somewm 2.1",
+	 "Pass an image path or cairo surface instead; bgimage functions are not drawn",
+	 SEVERITY_WARNING},
+	{"wrap = \"char\"", "textbox wrap = \"char\" - wraps at words in somewm 2.1",
+	 "Textboxes wrap at words in every mode; character wrapping is not applied",
+	 SEVERITY_INFO},
+	{"wrap = 'char'", "textbox wrap = \"char\" - wraps at words in somewm 2.1",
+	 "Textboxes wrap at words in every mode; character wrapping is not applied",
+	 SEVERITY_INFO},
+	{"wrap=\"char\"", "textbox wrap = \"char\" - wraps at words in somewm 2.1",
+	 "Textboxes wrap at words in every mode; character wrapping is not applied",
+	 SEVERITY_INFO},
+	{"wrap='char'", "textbox wrap = \"char\" - wraps at words in somewm 2.1",
+	 "Textboxes wrap at words in every mode; character wrapping is not applied",
+	 SEVERITY_INFO},
+	{":set_wrap(\"char\")", "textbox wrap = \"char\" - wraps at words in somewm 2.1",
+	 "Textboxes wrap at words in every mode; character wrapping is not applied",
+	 SEVERITY_INFO},
+	{":set_wrap('char')", "textbox wrap = \"char\" - wraps at words in somewm 2.1",
+	 "Textboxes wrap at words in every mode; character wrapping is not applied",
+	 SEVERITY_INFO},
+	{"wibox.container.tile", "wibox.container.tile - draws one copy in somewm 2.1",
+	 "Draws one copy placed like wibox.container.place instead of repeating; use wibox.container.place or set tiled = false",
+	 SEVERITY_INFO},
+	{"wibox.container.rotate", "wibox.container.rotate - behavior changed in somewm 2.1",
+	 "Text draws as one line; multiline text, scroll containers, and nested rotate/mirror are omitted, and clicks use rotated coordinates",
+	 SEVERITY_INFO},
+	{"wibox.container.mirror", "wibox.container.mirror - behavior changed in somewm 2.1",
+	 "Text draws as one line; multiline text, scroll containers, and nested rotate/mirror are omitted",
+	 SEVERITY_INFO},
+	{"somewm.layout_animation", "somewm.layout_animation - deprecated in somewm 2.1",
+	 "Set somewm.animation.layout_duration or beautiful.animation_layout_duration instead",
+	 SEVERITY_INFO},
+
+	{NULL, NULL, NULL, 0}
+};
+
 /** Check if a line contains "somewm:ignore" suppression marker.
  * Allows users to suppress pattern detection on specific lines, e.g.:
  *   local cmd = "flameshot gui" -- somewm:ignore guarded by runtime check
@@ -3744,65 +4406,177 @@ line_has_suppression(const char *line_start, int line_len)
 	return strstr(buf, "somewm:ignore") != NULL;
 }
 
-/* Maximum recursion depth for require scanning */
-#define PRESCAN_MAX_DEPTH 8
-/* Maximum number of files to scan */
-#define PRESCAN_MAX_FILES 100
+typedef void (*pattern_match_cb_t)(const char *config_path, int line_num,
+                                   const char *line_start, int line_len,
+                                   const x11_pattern_t *pattern);
 
-/* Track already-scanned files to avoid duplicates */
-static const char *prescan_visited[PRESCAN_MAX_FILES];
-static int prescan_visited_count = 0;
-
-/** Check if a file was already scanned */
-static bool
-prescan_already_visited(const char *path)
-{
-	int i;
-	for (i = 0; i < prescan_visited_count; i++) {
-		if (strcmp(prescan_visited[i], path) == 0)
-			return true;
-	}
-	return false;
-}
-
-/** Mark a file as visited (strdup'd - caller must free prescan_visited array) */
+/** Scan file content against a NULL-terminated pattern table, skipping
+ * commented lines and lines marked with somewm:ignore. */
 static void
-prescan_mark_visited(const char *path)
+scan_pattern_table(const char *config_path, const char *content,
+                   const x11_pattern_t *patterns, pattern_match_cb_t on_match)
 {
-	if (prescan_visited_count < PRESCAN_MAX_FILES)
-		prescan_visited[prescan_visited_count++] = strdup(path);
+	const x11_pattern_t *pattern;
+
+	for (pattern = patterns; pattern->pattern != NULL; pattern++) {
+		const char *match_pos, *search = content;
+
+		/* Every occurrence, not just the first: a mention in a comment
+		 * would otherwise mask the real use further down the file. */
+		while ((match_pos = strstr(search, pattern->pattern)) != NULL) {
+			int line_num = 1;
+			const char *line_start;
+			const char *newline;
+			int line_len;
+
+			search = match_pos + 1;
+
+			for (line_start = content; line_start < match_pos; line_start++) {
+				if (*line_start == '\n')
+					line_num++;
+			}
+
+			line_start = match_pos;
+			while (line_start > content && *(line_start - 1) != '\n')
+				line_start--;
+			newline = strchr(line_start, '\n');
+			line_len = newline ? (int)(newline - line_start) : (int)strlen(line_start);
+			if (line_len > 200)
+				line_len = 200;
+
+			/* Skip commented lines */
+			{
+				const char *p = line_start;
+				while (p < match_pos && (*p == ' ' || *p == '\t'))
+					p++;
+				if (p[0] == '-' && p[1] == '-')
+					continue;
+			}
+
+			/* Skip lines with somewm:ignore suppression */
+			if (line_has_suppression(line_start, line_len))
+				continue;
+
+			on_match(config_path, line_num, line_start, line_len, pattern);
+		}
+	}
 }
 
-/** Free all visited path strings */
+/* Bounds recursion depth only. The visited list ends cycles. */
+#define PRESCAN_MAX_DEPTH 64
+
+/* Every file scanned in the current walk */
+static char **prescan_visited = NULL;
+static size_t prescan_visited_count = 0;
+static size_t prescan_visited_cap = 0;
+
+/** Record a file as scanned in this walk.
+ * \param path File about to be scanned
+ * \return false if the walk already scanned it, or it cannot be recorded
+ */
+static bool
+prescan_visit(const char *path)
+{
+	char *copy;
+	size_t i;
+
+	for (i = 0; i < prescan_visited_count; i++)
+		if (!strcmp(prescan_visited[i], path))
+			return false;
+
+	if (prescan_visited_count == prescan_visited_cap) {
+		size_t cap = prescan_visited_cap ? prescan_visited_cap * 2 : 64;
+		char **grown = realloc(prescan_visited, cap * sizeof(*grown));
+
+		if (!grown)
+			return false;
+		prescan_visited = grown;
+		prescan_visited_cap = cap;
+	}
+
+	copy = strdup(path);
+	if (!copy)
+		return false;
+	prescan_visited[prescan_visited_count++] = copy;
+	return true;
+}
+
+/** Forget every file the walk recorded */
 static void
 prescan_cleanup_visited(void)
 {
-	int i;
+	size_t i;
+
 	for (i = 0; i < prescan_visited_count; i++)
-		free((void *)prescan_visited[i]);
-	prescan_visited_count = 0;
+		free(prescan_visited[i]);
+	free(prescan_visited);
+	prescan_visited = NULL;
+	prescan_visited_count = prescan_visited_cap = 0;
 }
 
 /** Internal recursive pre-scan function */
 static void
-luaA_prescan_file(const char *config_path, const char *config_dir, int depth);
+luaA_prescan_file(const char *config_path, const char *module,
+                  const char *config_dir, int depth);
+
+static const char *
+prescan_skip_blanks(const char *p)
+{
+	while (*p == ' ' || *p == '\t')
+		p++;
+	return p;
+}
+
+/** Match `...` or `(...)` followed by `..`, the prefix of
+ * require(... .. "name").
+ * \param p Position of the first argument
+ * \return Position of the literal's opening quote, or NULL for any other form
+ */
+static const char *
+prescan_skip_vararg_concat(const char *p)
+{
+	bool wrapped = *p == '(';
+
+	if (wrapped)
+		p = prescan_skip_blanks(p + 1);
+	if (strncmp(p, "...", 3) != 0)
+		return NULL;
+	p += 3;
+	if (wrapped) {
+		p = prescan_skip_blanks(p);
+		if (*p != ')')
+			return NULL;
+		p++;
+	}
+	p = prescan_skip_blanks(p);
+	if (strncmp(p, "..", 2) != 0 || p[2] == '.')
+		return NULL;
+	p = prescan_skip_blanks(p + 2);
+	return (*p == '"' || *p == '\'') ? p : NULL;
+}
 
 /** Read the next require("mod") out of a file, skipping qualified calls such
  * as lgi.require() and requires that are commented out.
+ *
+ * require(... .. "lit") and require((...) .. "lit") name module..lit, where
+ * module is the name this file was required as. The config file has none, so
+ * there the call is skipped.
  * \param pos Cursor into content, advanced past the match
  * \param content Start of the file, for backwards line scanning
+ * \param module Name this file was required as, or NULL
  * \param out Receives the module name
  * \param outlen Size of out
  * \return true when a module name was read
  */
 static bool
-prescan_next_require(const char **pos, const char *content,
+prescan_next_require(const char **pos, const char *content, const char *module,
                      char *out, size_t outlen, int *line_out)
 {
 	const char *p = *pos;
 
 	while ((p = strstr(p, "require")) != NULL) {
-		const char *start, *end, *line, *indent;
+		const char *start, *end, *line, *indent, *args, *prefix = "";
+		bool relative;
 		char quote;
 		size_t len;
 
@@ -3830,19 +4604,42 @@ prescan_next_require(const char **pos, const char *content,
 		}
 
 		p += 7;
+		args = p;
 		while (*p == ' ' || *p == '\t' || *p == '(')
 			p++;
-		if (*p != '"' && *p != '\'')
-			continue;
+		relative = false;
+		if (*p != '"' && *p != '\'') {
+			p = prescan_skip_blanks(args);
+			p = *p == '(' ?
+				prescan_skip_vararg_concat(prescan_skip_blanks(p + 1)) : NULL;
+			if (!p || !module) {
+				p = args;
+				continue;
+			}
+			prefix = module;
+			relative = true;
+		}
 
 		quote = *p++;
 		start = p;
 		end = strchr(p, quote);
-		if (!end || (size_t)(end - start) >= outlen - 1)
+		if (!end)
 			continue;
 
-		len = end - start;
-		memcpy(out, start, len);
+		/* require(... .. "." .. name) is not module..lit */
+		if (relative && *prescan_skip_blanks(end + 1) != ')') {
+			p = end + 1;
+			continue;
+		}
+
+		len = strlen(prefix);
+		if (len + (size_t)(end - start) >= outlen - 1) {
+			p = end + 1;
+			continue;
+		}
+		memcpy(out, prefix, len);
+		memcpy(out + len, start, end - start);
+		len += end - start;
 		out[len] = '\0';
 
 		/* require("pkg.mod." .. name) leaves a trailing dot, which becomes a
@@ -4023,11 +4820,13 @@ prescan_module_is_config_local(const char *config_dir, const char *name,
 
 /** Scan every require()d file for X11 patterns.
  * \param content File content to scan
+ * \param module Name the file was required as, NULL for the config file
  * \param config_dir Directory for resolving relative requires
  * \param depth Current recursion depth
  */
 static void
-luaA_prescan_requires(const char *content, const char *config_dir, int depth)
+luaA_prescan_requires(const char *content, const char *module,
+                      const char *config_dir, int depth)
 {
 	const char *pos = content;
 	char module_name[256];
@@ -4037,41 +4836,71 @@ luaA_prescan_requires(const char *content, const char *config_dir, int depth)
 	if (depth >= PRESCAN_MAX_DEPTH)
 		return;
 
-	while (prescan_next_require(&pos, content, module_name, sizeof(module_name),
-	                            &require_line)) {
+	while (prescan_next_require(&pos, content, module, module_name,
+	                            sizeof(module_name), &require_line)) {
 		/* Only descend into the user's own files. Library and rock sources
 		 * are not theirs to fix, and a C module is not Lua at all. */
 		if (prescan_resolve_module(module_name, resolved, sizeof(resolved))
 		    && prescan_module_is_config_local(config_dir, module_name, resolved))
-			luaA_prescan_file(resolved, config_dir, depth + 1);
+			luaA_prescan_file(resolved, module_name, config_dir, depth + 1);
+	}
+}
+
+static void
+prescan_report_match(const char *config_path, int line_num,
+                     const char *line_start, int line_len,
+                     const x11_pattern_t *pattern)
+{
+	fprintf(stderr, "\n");
+	fprintf(stderr, "somewm: *** X11 PATTERN DETECTED ***\n");
+	fprintf(stderr, "somewm: File: %s:%d\n", config_path, line_num);
+	fprintf(stderr, "somewm: Pattern: %s\n", pattern->description);
+	fprintf(stderr, "somewm: \n");
+	fprintf(stderr, "somewm: This may hang on Wayland (no X11 display).\n");
+	fprintf(stderr, "somewm: Suggestion: %s\n", pattern->suggestion);
+	{
+		const char *doc = pattern_doc_url(pattern->description);
+		if (doc)
+			fprintf(stderr, "somewm: Docs: %s\n", doc);
+	}
+	fprintf(stderr, "somewm: \n");
+
+	/* Show the offending line */
+	if (line_len > 0) {
+		fprintf(stderr, "somewm: Line %d: %.*s\n", line_num,
+		        line_len, line_start);
+	}
+
+	/* Store first detected pattern for Lua notification */
+	if (!globalconf.load.x11_fallback.config_path) {
+		globalconf.load.x11_fallback.config_path = strdup(config_path);
+		globalconf.load.x11_fallback.line_number = line_num;
+		globalconf.load.x11_fallback.pattern_desc = strdup(pattern->description);
+		globalconf.load.x11_fallback.suggestion = strdup(pattern->suggestion);
+		globalconf.load.x11_fallback.line_content = strndup(line_start, line_len);
 	}
 }
 
 /** Internal pre-scan implementation with recursion
  * \param config_path Path to the config file
+ * \param module Name the file was required as, NULL for the config file
  * \param config_dir Directory containing the config (for require resolution)
  * \param depth Current recursion depth
  */
 static void
-luaA_prescan_file(const char *config_path, const char *config_dir, int depth)
+luaA_prescan_file(const char *config_path, const char *module,
+                  const char *config_dir, int depth)
 {
 	FILE *fp;
 	char *content = NULL;
 	long file_size;
-	const x11_pattern_t *pattern;
-	int line_num;
-	char *line_start;
-	char *match_pos;
-	char *newline;
 
 	/* Check recursion depth */
 	if (depth >= PRESCAN_MAX_DEPTH)
 		return;
 
-	/* Skip already-visited files */
-	if (prescan_already_visited(config_path))
+	if (!prescan_visit(config_path))
 		return;
-	prescan_mark_visited(config_path);
 
 	fp = fopen(config_path, "r");
 	if (!fp) {
@@ -4104,81 +4933,11 @@ luaA_prescan_file(const char *config_path, const char *config_dir, int depth)
 	content[file_size] = '\0';
 	fclose(fp);
 
-	/* Scan for each dangerous pattern */
-	for (pattern = x11_patterns; pattern->pattern != NULL; pattern++) {
-		char *search = content;
-
-		/* Every occurrence, not just the first: a mention in a comment
-		 * would otherwise mask the real use further down the file. */
-		while ((match_pos = strstr(search, pattern->pattern)) != NULL) {
-			int line_len;
-
-			search = match_pos + 1;
-
-			/* Found a match - calculate line number */
-			line_num = 1;
-			for (line_start = content; line_start < match_pos; line_start++) {
-				if (*line_start == '\n')
-					line_num++;
-			}
-
-			/* Find the actual line for context */
-			line_start = match_pos;
-			while (line_start > content && *(line_start - 1) != '\n')
-				line_start--;
-			newline = strchr(line_start, '\n');
-			line_len = newline ? (int)(newline - line_start) : (int)strlen(line_start);
-			if (line_len > 200) line_len = 200;  /* Truncate long lines */
-
-			/* Skip if line is a Lua comment (starts with -- after whitespace) */
-			{
-				const char *p = line_start;
-				while (p < match_pos && (*p == ' ' || *p == '\t'))
-					p++;
-				if (p[0] == '-' && p[1] == '-')
-					continue;  /* Skip commented lines */
-			}
-
-			/* Skip lines with somewm:ignore suppression */
-			if (line_has_suppression(line_start, line_len))
-				continue;
-
-			fprintf(stderr, "\n");
-			fprintf(stderr, "somewm: *** X11 PATTERN DETECTED ***\n");
-			fprintf(stderr, "somewm: File: %s:%d\n", config_path, line_num);
-			fprintf(stderr, "somewm: Pattern: %s\n", pattern->description);
-			fprintf(stderr, "somewm: \n");
-			fprintf(stderr, "somewm: This may hang on Wayland (no X11 display).\n");
-			fprintf(stderr, "somewm: Suggestion: %s\n", pattern->suggestion);
-			{
-				const char *doc = pattern_doc_anchor(pattern->description);
-				if (doc)
-					fprintf(stderr, "somewm: Docs: %s#%s\n",
-					        SOMEWM_DOCS_MIGRATING, doc);
-			}
-			fprintf(stderr, "somewm: \n");
-
-			/* Show the offending line */
-			if (line_len > 0) {
-				fprintf(stderr, "somewm: Line %d: %.*s\n", line_num,
-				        line_len, line_start);
-			}
-
-			/* Store first detected pattern for Lua notification */
-			if (!globalconf.load.x11_fallback.config_path) {
-				globalconf.load.x11_fallback.config_path = strdup(config_path);
-				globalconf.load.x11_fallback.line_number = line_num;
-				globalconf.load.x11_fallback.pattern_desc = strdup(pattern->description);
-				globalconf.load.x11_fallback.suggestion = strdup(pattern->suggestion);
-				globalconf.load.x11_fallback.line_content = strndup(line_start, line_len);
-			}
-
-			/* Keep scanning so every issue is reported */
-		}
-	}
+	/* Scan only x11_patterns at startup; removed APIs stay in check mode. */
+	scan_pattern_table(config_path, content, x11_patterns, prescan_report_match);
 
 	/* Recursively scan required files */
-	luaA_prescan_requires(content, config_dir, depth);
+	luaA_prescan_requires(content, module, config_dir, depth);
 
 	free(content);
 }
@@ -4207,7 +4966,7 @@ luaA_prescan_config(const char *config_path, const char *config_dir)
 	}
 
 	prescan_resolver_init(dir);
-	luaA_prescan_file(config_path, dir, 0);
+	luaA_prescan_file(config_path, NULL, dir, 0);
 	prescan_resolver_free();
 
 	prescan_cleanup_visited();
@@ -4281,7 +5040,7 @@ check_mode_add_issue(const char *file_path, int line_num, const char *line_conte
 	issue->line_content = strdup(line_content);
 	issue->pattern_desc = pattern->description;
 	issue->suggestion = pattern->suggestion;
-	issue->doc = pattern_doc_anchor(pattern->description);
+	issue->doc = pattern_doc_url(pattern->description);
 	issue->severity = pattern->severity;
 	issue->is_syntax_error = false;
 
@@ -4581,11 +5340,10 @@ check_mode_print_report(const char *config_path, bool use_color)
 
 			if (issue->doc) {
 				if (use_color)
-					printf("    %s  docs: %s#%s%s\n", COL_GRAY,
-					       SOMEWM_DOCS_MIGRATING, issue->doc, COL_RESET);
+					printf("    %s  docs: %s%s\n", COL_GRAY,
+					       issue->doc, COL_RESET);
 				else
-					printf("      docs: %s#%s\n",
-					       SOMEWM_DOCS_MIGRATING, issue->doc);
+					printf("      docs: %s\n", issue->doc);
 			}
 		}
 		if (printed_header)
@@ -4623,12 +5381,14 @@ check_mode_print_report(const char *config_path, bool use_color)
 
 /** Scan a file in check mode (all severities, no blocking) */
 static void
-check_mode_scan_file(const char *config_path, const char *config_dir, int depth);
+check_mode_scan_file(const char *config_path, const char *module,
+                     const char *config_dir, int depth);
 
 /** Scan requires in check mode */
 static void
-check_mode_scan_requires(const char *content, const char *config_dir,
-                         const char *source_file, int depth)
+check_mode_scan_requires(const char *content, const char *module,
+                         const char *config_dir, const char *source_file,
+                         int depth)
 {
 	const char *pos = content;
 	char module_name[256];
@@ -4638,8 +5398,8 @@ check_mode_scan_requires(const char *content, const char *config_dir,
 	if (depth >= PRESCAN_MAX_DEPTH)
 		return;
 
-	while (prescan_next_require(&pos, content, module_name, sizeof(module_name),
-	                            &require_line)) {
+	while (prescan_next_require(&pos, content, module, module_name,
+	                            sizeof(module_name), &require_line)) {
 		if (!prescan_resolve_module(module_name, resolved, sizeof(resolved))) {
 			check_mode_add_missing_module(source_file, require_line,
 			                              module_name);
@@ -4649,25 +5409,39 @@ check_mode_scan_requires(const char *content, const char *config_dir,
 		/* Only descend into the user's own files. Library and rock sources
 		 * are not theirs to fix, and a C module is not Lua at all. */
 		if (prescan_module_is_config_local(config_dir, module_name, resolved))
-			check_mode_scan_file(resolved, config_dir, depth + 1);
+			check_mode_scan_file(resolved, module_name, config_dir, depth + 1);
 	}
 }
 
-/** Check mode: scan a file and store all issues found */
 static void
-check_mode_scan_file(const char *config_path, const char *config_dir, int depth)
+check_mode_report_match(const char *config_path, int line_num,
+                        const char *line_start, int line_len,
+                        const x11_pattern_t *pattern)
+{
+	char line_buf[201];
+
+	memcpy(line_buf, line_start, line_len);
+	line_buf[line_len] = '\0';
+
+	check_mode_add_issue(config_path, line_num, line_buf, pattern);
+}
+
+/** Check mode: scan a file and store all issues found
+ * \param module Name the file was required as, NULL for the config file
+ */
+static void
+check_mode_scan_file(const char *config_path, const char *module,
+                     const char *config_dir, int depth)
 {
 	FILE *fp;
 	char *content = NULL;
 	long file_size;
-	const x11_pattern_t *pattern;
 
 	if (depth >= PRESCAN_MAX_DEPTH)
 		return;
 
-	if (prescan_already_visited(config_path))
+	if (!prescan_visit(config_path))
 		return;
-	prescan_mark_visited(config_path);
 
 	/* Check Lua syntax first */
 	check_mode_syntax_check(config_path);
@@ -4699,55 +5473,12 @@ check_mode_scan_file(const char *config_path, const char *config_dir, int depth)
 	content[file_size] = '\0';
 	fclose(fp);
 
-	/* Scan for all patterns (not just critical) */
-	for (pattern = x11_patterns; pattern->pattern != NULL; pattern++) {
-		char *match_pos, *search = content;
-
-		while ((match_pos = strstr(search, pattern->pattern)) != NULL) {
-			int line_num = 1;
-
-			search = match_pos + 1;
-			char *line_start;
-			char *newline;
-			int line_len;
-			char line_buf[201];
-
-			/* Calculate line number */
-			for (line_start = content; line_start < match_pos; line_start++) {
-				if (*line_start == '\n')
-					line_num++;
-			}
-
-			/* Find the actual line */
-			line_start = match_pos;
-			while (line_start > content && *(line_start - 1) != '\n')
-				line_start--;
-			newline = strchr(line_start, '\n');
-			line_len = newline ? (int)(newline - line_start) : (int)strlen(line_start);
-			if (line_len > 200) line_len = 200;
-
-			/* Skip commented lines */
-			{
-				const char *p = line_start;
-				while (p < match_pos && (*p == ' ' || *p == '\t'))
-					p++;
-				if (p[0] == '-' && p[1] == '-')
-					continue;
-			}
-
-			/* Skip lines with somewm:ignore suppression */
-			if (line_has_suppression(line_start, line_len))
-				continue;
-
-			memcpy(line_buf, line_start, line_len);
-			line_buf[line_len] = '\0';
-
-			check_mode_add_issue(config_path, line_num, line_buf, pattern);
-		}
-	}
+	/* Scan for all patterns (X11 compatibility plus removed/changed APIs) */
+	scan_pattern_table(config_path, content, x11_patterns, check_mode_report_match);
+	scan_pattern_table(config_path, content, compat_patterns, check_mode_report_match);
 
 	/* Recursively scan required files */
-	check_mode_scan_requires(content, config_dir, config_path, depth);
+	check_mode_scan_requires(content, module, config_dir, config_path, depth);
 
 	free(content);
 }
@@ -4776,7 +5507,7 @@ luaA_check_config(const char *config_path, bool use_color, int min_severity)
 
 	/* Scan the config and all its dependencies */
 	prescan_resolver_init(dir);
-	check_mode_scan_file(config_path, dir, 0);
+	check_mode_scan_file(config_path, NULL, dir, 0);
 	prescan_resolver_free();
 
 	/* Run luacheck if available (gracefully skips if not installed) */
