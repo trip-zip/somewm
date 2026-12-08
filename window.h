@@ -58,6 +58,7 @@ void setmon(Client *c, Monitor *m, uint32_t newtags);
 void setfullscreen(Client *c, int fullscreen);
 
 /* Listener management (hot-reload) */
+extern struct wl_list unmapped_clients;
 void client_remove_all_listeners(client_t *c);
 void client_reregister_listeners(client_t *c);
 

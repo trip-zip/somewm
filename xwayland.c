@@ -332,6 +332,8 @@ dissociatex11(struct wl_listener *listener, void *data)
 	Client *c = wl_container_of(listener, c, dissociate);
 	wl_list_remove(&c->map.link);
 	wl_list_remove(&c->unmap.link);
+	c->map.link.next = c->map.link.prev = NULL;
+	c->unmap.link.next = c->unmap.link.prev = NULL;
 }
 
 void
