@@ -192,6 +192,8 @@ struct client_t
     bool shape_mask_warned;
     /** Native shadow style read by the renderer. */
     struct render_shadow shadow;
+    /** XWayland clients waiting to map again after being unmanaged. */
+    struct wl_list unmapped_link;
     /** Wayland listeners */
     struct wl_listener initial_commit; /* For initial XDG commit before mapping */
     struct wl_listener commit;         /* For subsequent commits after mapping */

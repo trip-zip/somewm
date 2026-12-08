@@ -4930,9 +4930,9 @@ luaA_lgi_guard_mark_ready(void)
  * on "exit" (see lua/gears/timer.lua), so on a config that honours the
  * contract this finds nothing, and the count below says so on every reload.
  * A non-zero count names a module that did not release what it registered:
- * the source holds an lgi ffi closure, and closing the state frees the cif
- * that closure was prepared with, so the next dispatch crashes inside libffi
- * before any guard can intervene.
+ * a source can hold an lgi ffi closure after its Lua state has closed.
+ * Sweeping those sources prevents repeated dispatch and also protects
+ * configurations running without the closure guard.
  *
  * The config-timeout path is the exception that keeps this here. It aborts a
  * state mid-execution and cannot emit "exit" at all, so nothing releases and
@@ -5167,21 +5167,24 @@ client_snapshots_free(client_snapshot_t *snaps, int count)
  * until clients_restore() runs.
  *
  * \param out Receives snapshots to release with client_snapshots_free(), or NULL.
- * \param out_count Receives the number of snapshots.
+ * \param out_num_clients Receives the number of managed clients in globalconf.clients.
+ * \param out_total Receives the total number of snapshots, including unmapped XWayland clients.
  * \return false if snapshots or tag names could not be allocated.
  */
 static bool
-clients_detach(client_snapshot_t **out, int *out_count)
+clients_detach(client_snapshot_t **out, int *out_num_clients, int *out_total)
 {
 	int num_clients = globalconf.clients.len;
+	int total = num_clients + wl_list_length(&unmapped_clients);
 	client_snapshot_t *snaps = NULL;
 	int i, j;
 
 	*out = NULL;
-	*out_count = 0;
+	*out_num_clients = 0;
+	*out_total = 0;
 
-	if (num_clients > 0) {
-		snaps = calloc(num_clients, sizeof(client_snapshot_t));
+	if (total > 0) {
+		snaps = calloc(total, sizeof(client_snapshot_t));
 		if (!snaps)
 			return false;
 	}
@@ -5210,8 +5213,12 @@ clients_detach(client_snapshot_t **out, int *out_count)
 		}
 	}
 
-	for (i = 0; i < num_clients; i++) {
-		client_t *c = globalconf.clients.tab[i];
+	for (i = 0; i < total; i++) {
+		client_t *c;
+		if (i < num_clients)
+			c = globalconf.clients.tab[i];
+		else
+			c = wl_container_of(unmapped_clients.next, c, unmapped_link);
 		client_snapshot_t *snap = &snaps[i];
 
 		/* Remove all wlroots listeners */
@@ -5293,11 +5300,12 @@ clients_detach(client_snapshot_t **out, int *out_count)
 	globalconf.focus.client = NULL;
 
 	*out = snaps;
-	*out_count = num_clients;
+	*out_num_clients = num_clients;
+	*out_total = total;
 	return true;
 
 fail:
-	client_snapshots_free(snaps, num_clients);
+	client_snapshots_free(snaps, total);
 	return false;
 }
 
@@ -5306,25 +5314,20 @@ fail:
  *
  * \param L The fresh state.
  * \param snaps Snapshots from clients_detach(), in their original order.
- * \param num_clients How many.
+ * \param num_clients How many snapshots belong to globalconf.clients.
+ * \param total Total snapshots, including unmapped XWayland clients.
  */
 static void
-clients_restore(lua_State *L, client_snapshot_t *snaps, int num_clients)
+clients_restore(lua_State *L, client_snapshot_t *snaps, int num_clients, int total)
 {
-	/* The restored clients are globalconf.clients.tab[base + i]: the loop
-	 * appends exactly one per snapshot, in order, and nothing else appends
-	 * in between. Reading them back from there rather than from a scratch
-	 * array is what keeps this function unable to fail: an allocation that
-	 * failed here would leave the protocol and node owner pointers
-	 * pointing at snapshots the caller is about to free. */
+	/* The first num_clients snapshots restore globalconf.clients in order.
+	 * The remaining snapshots still own wlroots listeners, but stay off
+	 * globalconf.clients until they map again. */
 	int base = globalconf.clients.len;
 	int focused_idx = -1;
 	int i, j;
 
-	if (num_clients <= 0)
-		return;
-
-	for (i = 0; i < num_clients; i++) {
+	for (i = 0; i < total; i++) {
 		client_snapshot_t *cs = &snaps[i];
 		client_t *c;
 		signal_array_t fresh_signals;
@@ -5367,9 +5370,14 @@ clients_restore(lua_State *L, client_snapshot_t *snaps, int num_clients)
 
 		/* Reference and push to arrays */
 		lua_pushvalue(L, -1);
-		client_array_append(&globalconf.clients, luaA_object_ref(L, -1));
+		luaA_object_ref(L, -1);
+		if (i < num_clients) {
+			client_array_append(&globalconf.clients, c);
+		} else {
+			wl_list_insert(&unmapped_clients, &c->unmapped_link);
+		}
 
-		if (cs->was_focused)
+		if (i < num_clients && cs->was_focused)
 			focused_idx = i;
 
 		lua_pop(L, 1);
@@ -5582,7 +5590,8 @@ luaA_loadrc(void)
 			 * listeners embedded, which the close below would free out
 			 * from under wlroots. Same detach and replay the reload
 			 * does. */
-			if (!clients_detach(&snaps, &num_snaps)) {
+			int num_clients = 0;
+			if (!clients_detach(&snaps, &num_clients, &num_snaps)) {
 				/* Only reachable with clients open, so only from
 				 * a reload, so the main loop is running and the
 				 * quit lands. Carrying on would close the state
@@ -5622,7 +5631,7 @@ luaA_loadrc(void)
 			luaA_screen_hot_reload(globalconf_L);
 			luaA_output_hot_reload(globalconf_L);
 
-			clients_restore(globalconf_L, snaps, num_snaps);
+			clients_restore(globalconf_L, snaps, num_clients, num_snaps);
 			client_snapshots_free(snaps, num_snaps);
 
 			/* Record the error for notification */
@@ -5831,6 +5840,7 @@ luaA_hot_reload(void)
 	/* Snapshot arrays */
 	client_snapshot_t *client_snaps = NULL;
 	int num_clients = 0;
+	int num_client_snaps = 0;
 	screen_snapshot_t *screen_snaps = NULL;
 	int num_screens = 0;
 	tag_snapshot_t *tag_snaps = NULL;
@@ -5956,7 +5966,7 @@ luaA_hot_reload(void)
 	foreach(drawin, globalconf.drawins)
 		widget_nodes_clear(&(*drawin)->widgets);
 
-	if (!clients_detach(&client_snaps, &num_clients)) {
+	if (!clients_detach(&client_snaps, &num_clients, &num_client_snaps)) {
 		fprintf(stderr, "somewm: hot-reload: failed to allocate client snapshots\n");
 		goto fail;
 	}
@@ -6077,7 +6087,7 @@ luaA_hot_reload(void)
 	 * Lua userdata. After rc.lua creates tags, we reassign clients.
 	 */
 
-	clients_restore(L, client_snaps, num_clients);
+	clients_restore(L, client_snaps, num_clients, num_client_snaps);
 
 	/* ================================================================
 	 * Phase F: Reload config
@@ -6326,7 +6336,7 @@ cleanup:
 			free(systray_snaps[i].bus_name);
 			free(systray_snaps[i].object_path);
 		}
-	client_snapshots_free(client_snaps, num_clients);
+	client_snapshots_free(client_snaps, num_client_snaps);
 	free(screen_snaps);
 	free(tag_snaps);
 	free(systray_snaps);
