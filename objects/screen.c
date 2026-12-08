@@ -318,6 +318,14 @@ screen_added(lua_State *L, screen_t *screen)
 {
 	screen->workarea = screen->geometry;
 	screen->valid = true;
+	/* Visible drawins whose screen was removed while no other screen
+	 * existed. A signal handler may change the array: rescan after each. */
+	for (int i = 0; i < globalconf.drawins.len; i++) {
+		if (!globalconf.drawins.tab[i]->screen) {
+			luaA_drawin_reassign_screen(L, globalconf.drawins.tab[i]);
+			i = -1;
+		}
+	}
 	luaA_object_push(L, screen);
 	luaA_object_emit_signal(L, -1, "_added", 0);
 	lua_pop(L, 1);
@@ -493,6 +501,21 @@ screen_removed(lua_State *L, screen_t *screen)
 		}
 	}
 
+	/* globalconf.drawins holds only visible drawins. Hidden ones on this
+	 * screen (e.g. a closed popup) are children of its node, which is
+	 * destroyed below, so collect them to reassign them with the rest. */
+	drawin_array_t hidden;
+	drawin_array_init(&hidden);
+	if (screen->node) {
+		struct node *child;
+		wl_list_for_each(child, &screen->node->children, link) {
+			drawin_t *d = child->owner;
+			if (child->owner_kind == DECLARE_KIND_DRAWIN && d
+					&& d->screen == screen && !d->visible)
+				drawin_array_append(&hidden, d);
+		}
+	}
+
 	/* Step 4: Mark screen as invalid */
 	widget_nodes_clear(&screen->layout);
 	screen_node_destroy(screen);
@@ -531,7 +554,12 @@ screen_removed(lua_State *L, screen_t *screen)
 	}
 
 	/* The removed screen is no longer in the lookup table, so each drawin can
-	 * safely resolve its coordinate to a surviving logical screen. */
+	 * safely resolve its coordinate to a surviving logical screen.
+	 * Hidden drawins go first: nothing references them, so a property::screen
+	 * handler of a visible one could let the GC free them. */
+	foreach(drawin, hidden)
+		luaA_drawin_reassign_screen(L, *drawin);
+	drawin_array_wipe(&hidden);
 	foreach(drawin, globalconf.drawins)
 		if ((*drawin)->screen == screen)
 			luaA_drawin_reassign_screen(L, *drawin);
