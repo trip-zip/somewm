@@ -62,4 +62,13 @@ runner.run_steps({
         os.execute("kill -USR1 " .. pid .. " 2>/dev/null")
         return true
     end,
+
+    function(count)
+        local dump = awesome._clay_tree(screen[1])
+        if dump:find("LOCK ", 1, true) then
+            assert(count < 40, "the lock section outlived the unlock")
+            return nil
+        end
+        return true
+    end,
 })

@@ -497,6 +497,11 @@ locksession(struct wl_listener *listener, void *data)
 	}
 	lock = session_lock->data = ecalloc(1, sizeof(*lock));
 	focusclient(NULL, 0);
+	/* focusclient(NULL, 0) defers clearing the seat to client_focus_refresh(),
+	 * which skips the clear while locked so an eager lock surface keeps focus.
+	 * Clear seat keyboard focus now so no pre-lock client receives keys before
+	 * a lock surface arrives on selmon. */
+	wlr_seat_keyboard_notify_clear_focus(seat);
 
 	cur_lock = lock->lock = session_lock;
 	locked = 1;
