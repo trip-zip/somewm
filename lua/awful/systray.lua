@@ -41,6 +41,7 @@ local systray = {
         item_data = {},  -- item -> {item_key, icon_surface} (Lua-side data)
         host_registered = false,
         idle_id = nil,  -- a GLib idle armed but not yet fired
+        cancellable = nil,  -- cancels in-flight async D-Bus calls on exit
     }
 }
 
@@ -59,6 +60,37 @@ local function tracked_idle(priority, fn)
         systray._private.idle_id = nil
         return fn()
     end)
+end
+
+-- Issue an async D-Bus call tied to systray._private.cancellable. Canceling on
+-- "exit" lets the hot-reload drain complete pending calls while this Lua state
+-- is still alive, and skips callbacks and warnings for canceled replies.
+local function bus_call_async(bus_name, path, iface, method, params, reply_type, on_reply)
+    local bus = systray._private.bus
+    local cancellable = systray._private.cancellable
+    if not bus or not cancellable or cancellable:is_cancelled() then
+        return
+    end
+    bus:call(
+        bus_name,
+        path,
+        iface,
+        method,
+        params,
+        reply_type,
+        Gio.DBusCallFlags.NONE,
+        -1,
+        cancellable,
+        function(conn, result)
+            local ok, ret = pcall(function()
+                return conn:call_finish(result)
+            end)
+            if cancellable:is_cancelled() then
+                return
+            end
+            on_reply(ok, ret)
+        end
+    )
 end
 
 -- Our host name (unique per process)
@@ -131,21 +163,14 @@ end
 -- @tparam string path D-Bus object path
 -- @tparam function callback Called with (props_table) or nil on error
 local function fetch_item_properties(service, path, callback)
-    systray._private.bus:call(
+    bus_call_async(
         service,
         path,
         "org.freedesktop.DBus.Properties",
         "GetAll",
         GLib.Variant("(s)", {SNI_ITEM_IFACE}),
         GLib.VariantType("(a{sv})"),
-        Gio.DBusCallFlags.NONE,
-        -1,  -- default timeout
-        nil,  -- cancellable
-        function(conn, result)
-            local ok, ret = pcall(function()
-                return conn:call_finish(result)
-            end)
-
+        function(ok, ret)
             if not ok or not ret then
                 gdebug.print_warning("systray: Failed to get properties for " ..
                     service .. ": " .. tostring(ret))
@@ -183,21 +208,14 @@ local function get_app_name_from_bus(bus_name, callback)
         return
     end
 
-    systray._private.bus:call(
+    bus_call_async(
         "org.freedesktop.DBus",           -- bus name
         "/org/freedesktop/DBus",          -- object path
         "org.freedesktop.DBus",           -- interface
         "GetConnectionUnixProcessID",     -- method
         GLib.Variant("(s)", {bus_name}),  -- parameters
         GLib.VariantType.new("(u)"),      -- reply type
-        Gio.DBusCallFlags.NONE,
-        -1,
-        nil,
-        function(conn, result)
-            local ok, reply = pcall(function()
-                return conn:call_finish(result)
-            end)
-
+        function(ok, reply)
             if not ok or not reply then
                 callback(nil)
                 return
@@ -815,21 +833,14 @@ end
 
 --- Fetch list of already-registered items from the watcher.
 local function fetch_registered_items()
-    systray._private.bus:call(
+    bus_call_async(
         SNI_WATCHER_BUS,
         SNI_WATCHER_PATH,
         "org.freedesktop.DBus.Properties",
         "Get",
         GLib.Variant("(ss)", {SNI_WATCHER_IFACE, "RegisteredStatusNotifierItems"}),
         GLib.VariantType("(v)"),
-        Gio.DBusCallFlags.NONE,
-        -1,
-        nil,
-        function(conn, result)
-            local ok, ret = pcall(function()
-                return conn:call_finish(result)
-            end)
-
+        function(ok, ret)
             if not ok or not ret then
                 return
             end
@@ -853,21 +864,14 @@ local function register_as_host()
 
     local host_name = get_host_name()
 
-    systray._private.bus:call(
+    bus_call_async(
         SNI_WATCHER_BUS,
         SNI_WATCHER_PATH,
         SNI_WATCHER_IFACE,
         "RegisterStatusNotifierHost",
         GLib.Variant("(s)", {host_name}),
         nil,
-        Gio.DBusCallFlags.NONE,
-        -1,
-        nil,
-        function(conn, result)
-            local ok, ret = pcall(function()
-                return conn:call_finish(result)
-            end)
-
+        function(ok, ret)
             if ok then
                 systray._private.host_registered = true
 
@@ -969,6 +973,7 @@ function systray.init()
     end
 
     systray._private.bus = bus
+    systray._private.cancellable = Gio.Cancellable()
     systray._private.initialized = true
 
     -- Start watching for the StatusNotifierWatcher
@@ -1120,7 +1125,7 @@ end
 -- @tparam systray_item item The systray item
 -- @tparam function callback Called with (menu_items, item) or (nil) on error
 function systray.fetch_menu(item, callback)
-    if not item or not item.bus_name or not item.menu_path or item.menu_path == "" then
+    if not systray._private.bus or not item or not item.bus_name or not item.menu_path or item.menu_path == "" then
         callback(nil)
         return
     end
@@ -1131,21 +1136,14 @@ function systray.fetch_menu(item, callback)
 
     -- Call GetLayout to get the menu structure
     -- GetLayout(parentId: int, recursionDepth: int, propertyNames: as) -> (revision: uint, layout: (ia{sv}av))
-    systray._private.bus:call(
+    bus_call_async(
         bus_name,
         menu_path,
         DBUSMENU_IFACE,
         "GetLayout",
         GLib.Variant("(iias)", {0, -1, {}}),  -- Get all from root, all levels, all properties
         GLib.VariantType("(u(ia{sv}av))"),
-        Gio.DBusCallFlags.NONE,
-        -1,
-        nil,
-        function(conn, result)
-            local ok, ret = pcall(function()
-                return conn:call_finish(result)
-            end)
-
+        function(ok, ret)
             if not ok or not ret then
                 callback(nil)
                 return
@@ -1241,12 +1239,20 @@ function systray._cleanup()
         pcall(Gio.bus_unwatch_name, systray._private.watcher_watch_id)
     end
 
+    -- Cancel any in-flight async D-Bus calls so their callbacks drain before
+    -- lua_close() instead of firing into a closed Lua state.
+    if systray._private.cancellable then
+        pcall(function() systray._private.cancellable:cancel() end)
+        systray._private.cancellable = nil
+    end
+
     -- Clear state
     systray._private.pending_items = {}
     systray._private.items = {}
     systray._private.item_data = {}
     systray._private.signal_sub_ids = {}
     systray._private.watcher_watch_id = nil
+    systray._private.host_registered = false
     systray._private.initialized = false
     systray._private.bus = nil
 end
