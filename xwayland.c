@@ -91,6 +91,10 @@ associatex11(struct wl_listener *listener, void *data)
 
 	LISTEN(&surface->events.map, &c->map, mapnotify);
 	LISTEN(&surface->events.unmap, &c->unmap, unmapnotify);
+	/* XWayland can commit its initial shm buffer before WL_SURFACE_SERIAL
+	 * pairs the surface, so wlroots's commit listener never saw it. */
+	if (wlr_surface_has_buffer(surface))
+		wlr_surface_map(surface);
 }
 
 static void
