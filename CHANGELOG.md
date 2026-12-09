@@ -13,6 +13,7 @@ All notable changes to somewm will be documented in this file.
 - `ui.box` draws a box with size, layout, paint, content, animation, position, attachment, cursor and input_passthrough words, nested or alone, with pointer signals, as the first pieces of the 2.2 `ui` preview.
 - `screen.tree`, `client.parent` and `client.children` expose the compositor's node tree. Client nodes can be reordered among their siblings.
 - While the session is locked, a lock cover's node reports `layer` as `lock_cover` and the lock surface's node as `lock_surface`.
+- The bundled lockscreen shows the number of failed attempts, a countdown while PAM delays the next attempt, and PAM's message when it sends one, such as an account lockout.
 
 ### Changed
 
@@ -29,6 +30,7 @@ All notable changes to somewm will be documented in this file.
 - A button release binding fires on the wibox or window that got the press, wherever the pointer is when the button comes up. A release whose press was on the desktop fires root bindings only over the desktop.
 - Root button bindings match modifiers exactly, like wibox and client bindings. `awful.button({ }, ...)` on the desktop no longer fires while a modifier is held. Use `{ "Any" }` for a binding that ignores modifiers.
 - `somewm --check` reports removed and changed API names with their replacements and docs links. A config that uses a removed name now exits 1 or 2. Both `--check` and the X11 warning at startup also scan the files a module loads with `require(... .. "name")`.
+- A wrong password no longer freezes the compositor for PAM's failure delay. `awesome.authenticate()` returns false without checking the password until the delay ends.
 
 ### Fixed
 

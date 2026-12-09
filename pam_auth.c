@@ -14,18 +14,27 @@
 
 #ifdef TEST_PAM
 
+#include <stdio.h>
 #include <string.h>
 
 int
-pam_authenticate_user(const char *password)
+pam_authenticate_user(const char *password, unsigned *delay_usec,
+                      char msg[PAM_AUTH_MSG_LEN])
 {
+    *delay_usec = 0;
+    msg[0] = '\0';
     if (password && strcmp(password, "testpass123") == 0)
         return 1;
+    if (password && strcmp(password, "testdelay") == 0)
+        *delay_usec = 1000000;
+    else if (password && strcmp(password, "testlocked") == 0)
+        snprintf(msg, PAM_AUTH_MSG_LEN, "%s", "Account locked (test) <5 min>");
     return 0;
 }
 
 #elif defined(HAVE_PAM)
 #include <security/pam_appl.h>
+#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -33,6 +42,23 @@ pam_authenticate_user(const char *password)
 
 /* Thread-local storage for password during PAM conversation */
 static __thread const char *pam_password = NULL;
+
+/* What PAM told this attempt, reached through the conversation's appdata_ptr */
+typedef struct {
+    unsigned delay_usec;
+    char *msg;
+} pam_attempt_t;
+
+#ifdef HAVE_PAM_FAIL_DELAY
+/* Replaces PAM's own sleep on failure, which would block the main loop */
+static void
+pam_record_delay(int retval, unsigned usec_delay, void *appdata_ptr)
+{
+    pam_attempt_t *attempt = appdata_ptr;
+    (void)retval;
+    attempt->delay_usec = usec_delay;
+}
+#endif
 
 /**
  * PAM conversation function - provides password when PAM asks for it.
@@ -42,8 +68,7 @@ static int
 pam_conversation(int num_msg, const struct pam_message **msg,
                  struct pam_response **resp, void *appdata_ptr)
 {
-    (void)appdata_ptr;  /* unused */
-
+    pam_attempt_t *attempt = appdata_ptr;
     int i;
 
     /* Allocate response array */
@@ -71,7 +96,13 @@ pam_conversation(int num_msg, const struct pam_message **msg,
 
         case PAM_ERROR_MSG:
         case PAM_TEXT_INFO:
-            /* Informational messages - acknowledge but don't respond */
+            if (msg[i]->msg) {
+                /* A module can send several lines, such as pam_faillock's
+                 * lockout and its minutes left. Keep them all, in order. */
+                size_t used = strlen(attempt->msg);
+                snprintf(attempt->msg + used, PAM_AUTH_MSG_LEN - used, "%s%s",
+                         used ? " " : "", msg[i]->msg);
+            }
             (*resp)[i].resp = NULL;
             (*resp)[i].resp_retcode = 0;
             break;
@@ -110,14 +141,18 @@ secure_clear(char *ptr, size_t len)
  * @return 1 if authentication successful, 0 if failed
  */
 int
-pam_authenticate_user(const char *password)
+pam_authenticate_user(const char *password, unsigned *delay_usec,
+                      char msg[PAM_AUTH_MSG_LEN])
 {
     pam_handle_t *pamh = NULL;
-    struct pam_conv conv = { pam_conversation, NULL };
+    pam_attempt_t attempt = { 0, msg };
+    struct pam_conv conv = { pam_conversation, &attempt };
     const char *username;
     struct passwd *pw;
     int ret;
 
+    *delay_usec = 0;
+    msg[0] = '\0';
     if (!password)
         return 0;
 
@@ -151,8 +186,19 @@ pam_authenticate_user(const char *password)
         return 0;
     }
 
+#ifdef HAVE_PAM_FAIL_DELAY
+    {
+        void (*delay_fn)(int, unsigned, void *) = pam_record_delay;
+        const void *item;
+        /* ISO C has no function-to-object pointer cast, so copy the bits */
+        memcpy(&item, &delay_fn, sizeof(item));
+        pam_set_item(pamh, PAM_FAIL_DELAY, item);
+    }
+#endif
+
     /* Authenticate */
     ret = pam_authenticate(pamh, 0);
+    *delay_usec = attempt.delay_usec;
 
     /* Cleanup */
     pam_end(pamh, ret);
@@ -170,9 +216,12 @@ pam_authenticate_user(const char *password)
  * This prevents unlock without proper authentication.
  */
 int
-pam_authenticate_user(const char *password)
+pam_authenticate_user(const char *password, unsigned *delay_usec,
+                      char msg[PAM_AUTH_MSG_LEN])
 {
     (void)password;  /* unused */
+    *delay_usec = 0;
+    msg[0] = '\0';
     return 0;
 }
 
