@@ -14,6 +14,7 @@ All notable changes to somewm will be documented in this file.
 - `screen.tree`, `client.parent` and `client.children` expose the compositor's node tree. Client nodes can be reordered among their siblings.
 - While the session is locked, a lock cover's node reports `layer` as `lock_cover` and the lock surface's node as `lock_surface`.
 - The bundled lockscreen shows the number of failed attempts, a countdown while PAM delays the next attempt, and PAM's message when it sends one, such as an account lockout.
+- `require("somewm").memory.stats()` reports the compositor's resident size and the bytes held by the Lua heap, the renderer's pixel buffers, the layout arenas, the wallpaper and the C heap.
 
 ### Changed
 
