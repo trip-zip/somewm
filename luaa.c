@@ -5855,6 +5855,7 @@ luaA_state_teardown_lua(lua_State *L, bool lua_safe)
 	selection_getter_hot_reload(L);
 	selection_watcher_hot_reload(L);
 	selection_acquire_hot_reload(L);
+	selection_transfer_hot_reload(L);
 
 	/* After the grabbers: the deactivate path ends in motionnotify(), which
 	 * would otherwise dispatch a mousegrabber callback mid-teardown. */

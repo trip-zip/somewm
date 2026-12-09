@@ -51,6 +51,7 @@ All notable changes to somewm will be documented in this file.
 - Notifications no longer cover a wibar on the same screen edge.
 - Releasing a mouse button over a wibox or a root binding no longer leaves the button held, which made later clicks do nothing.
 - Pointer lock and confinement work on layer-shell surfaces, and a layer surface that gives up the keyboard can get it back.
+- `selection.watcher`, `selection.acquire` and `selection.getter` deliver their signals (`selection_changed`, `request`, `release`, `data`, `data_end`). None of them reached a config before.
 
 ## [2.1.2] - 2026-11-06
 
