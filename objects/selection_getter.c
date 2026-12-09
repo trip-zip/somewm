@@ -25,6 +25,7 @@
 #include "common/luaobject.h"
 #include "common/lualib.h"
 #include "globalconf.h"
+#include "somewm_api.h"
 
 #include <string.h>
 #include <unistd.h>
@@ -61,6 +62,8 @@ typedef struct selection_getter_t
     int read_fd;
     /** Event source for async reading */
     struct wl_event_source *event_source;
+    /** Pending idle that emits "data_end" when there is nothing to read */
+    struct wl_event_source *end_idle;
     /** Accumulated data buffer */
     char *data;
     size_t data_len;
@@ -92,6 +95,34 @@ property_handle_awesome_selection_atom(uint8_t state, xcb_window_t window)
      * Wayland selection transfer is handled via wl_event_loop. */
     (void)state;
     (void)window;
+}
+
+/** Push a getter from its tracking table.
+ * Selection objects are not in the object registry, so luaA_object_push cannot
+ * find them.
+ * \return false, with nothing pushed, if the getter holds no ref.
+ */
+static bool
+selection_getter_push(lua_State *L, selection_getter_t *getter)
+{
+    if (getter->ref == LUA_NOREF)
+        return false;
+    lua_pushliteral(L, REGISTRY_GETTER_TABLE_INDEX);
+    lua_rawget(L, LUA_REGISTRYINDEX);
+    lua_rawgeti(L, -1, getter->ref);
+    lua_remove(L, -2);
+    return true;
+}
+
+/** Reference the getter at the top of the stack until its read ends. */
+static void
+selection_getter_take(lua_State *L, selection_getter_t *getter)
+{
+    lua_pushliteral(L, REGISTRY_GETTER_TABLE_INDEX);
+    lua_rawget(L, LUA_REGISTRYINDEX);
+    lua_pushvalue(L, -2);
+    getter->ref = luaL_ref(L, -2);
+    lua_pop(L, 1);
 }
 
 /** Check if a MIME type is available in the data source.
@@ -135,6 +166,10 @@ selection_getter_cleanup(selection_getter_t *getter)
     if (getter->event_source) {
         wl_event_source_remove(getter->event_source);
         getter->event_source = NULL;
+    }
+    if (getter->end_idle) {
+        wl_event_source_remove(getter->end_idle);
+        getter->end_idle = NULL;
     }
     if (getter->read_fd >= 0) {
         close(getter->read_fd);
@@ -212,23 +247,46 @@ selection_getter_read_handler(int fd, uint32_t mask, void *data)
     return 0;
 
 emit_data:
-    /* Push the getter object */
-    luaA_object_push(L, getter);
-
-    /* Emit "data" signal with content */
-    if (getter->data && getter->data_len > 0) {
-        lua_pushlstring(L, getter->data, getter->data_len);
-        luaA_object_emit_signal(L, -2, "data", 1);
+    if (selection_getter_push(L, getter)) {
+        if (getter->data && getter->data_len > 0) {
+            lua_pushlstring(L, getter->data, getter->data_len);
+            luaA_object_emit_signal(L, -2, "data", 1);
+        }
+        luaA_object_emit_signal(L, -1, "data_end", 0);
+        lua_pop(L, 1);
     }
 
-    /* Emit "data_end" signal */
-    luaA_object_emit_signal(L, -1, "data_end", 0);
-
-    lua_pop(L, 1);
-
-    /* Cleanup */
     selection_getter_cleanup(getter);
     return 0;
+}
+
+static void
+selection_getter_end_idle(void *data)
+{
+    selection_getter_t *getter = data;
+    lua_State *L = globalconf_get_lua_State();
+
+    /* libwayland removes an idle source after it runs. */
+    getter->end_idle = NULL;
+
+    if (selection_getter_push(L, getter)) {
+        luaA_object_emit_signal(L, -1, "data_end", 0);
+        lua_pop(L, 1);
+    }
+    selection_getter_cleanup(getter);
+}
+
+/** End a getter that has nothing to read.
+ * "data_end" waits for an idle callback: the constructor has not returned the
+ * getter yet, so no handler is connected.
+ */
+static int
+selection_getter_end_later(lua_State *L, selection_getter_t *getter)
+{
+    selection_getter_take(L, getter);
+    getter->end_idle = wl_event_loop_add_idle(some_get_event_loop(),
+            selection_getter_end_idle, getter);
+    return 1;
 }
 
 /** Create a new selection getter object.
@@ -261,14 +319,10 @@ luaA_selection_getter_new(lua_State *L)
     lua_pop(L, 1);
 
     /* Create the getter object */
-    getter = (void *) selection_getter_class.allocator(L);
+    getter = selection_getter_new(L);
     getter->ref = LUA_NOREF;
     getter->target = strdup(target);
     getter->read_fd = -1;
-    getter->event_source = NULL;
-    getter->data = NULL;
-    getter->data_len = 0;
-    getter->data_capacity = 0;
 
     /* Determine selection type */
     if (strcasecmp(selection_name, "PRIMARY") == 0) {
@@ -278,33 +332,22 @@ luaA_selection_getter_new(lua_State *L)
     }
 
     /* Check for selection source */
-    if (!seat) {
-        /* No seat available, emit empty data */
-        luaA_object_emit_signal(L, -1, "data_end", 0);
-        return 1;
-    }
+    if (!seat)
+        return selection_getter_end_later(L, getter);
 
     if (getter->selection_type == SELECTION_CLIPBOARD) {
         source = seat->selection_source;
-        if (!source || !source_has_mime_type(source, target)) {
-            /* No source or target not available */
-            luaA_object_emit_signal(L, -1, "data_end", 0);
-            return 1;
-        }
+        if (!source || !source_has_mime_type(source, target))
+            return selection_getter_end_later(L, getter);
     } else {
         primary_source = seat->primary_selection_source;
-        if (!primary_source || !primary_source_has_mime_type(primary_source, target)) {
-            /* No source or target not available */
-            luaA_object_emit_signal(L, -1, "data_end", 0);
-            return 1;
-        }
+        if (!primary_source || !primary_source_has_mime_type(primary_source, target))
+            return selection_getter_end_later(L, getter);
     }
 
     /* Create pipe for data transfer */
-    if (pipe(pipe_fds) != 0) {
-        luaA_object_emit_signal(L, -1, "data_end", 0);
-        return 1;
-    }
+    if (pipe(pipe_fds) != 0)
+        return selection_getter_end_later(L, getter);
 
     /* Set read end to non-blocking */
     flags = fcntl(pipe_fds[0], F_GETFL);
@@ -312,12 +355,7 @@ luaA_selection_getter_new(lua_State *L)
 
     getter->read_fd = pipe_fds[0];
 
-    /* Reference the getter to keep it alive */
-    lua_pushliteral(L, REGISTRY_GETTER_TABLE_INDEX);
-    lua_rawget(L, LUA_REGISTRYINDEX);
-    lua_pushvalue(L, -2);
-    getter->ref = luaL_ref(L, -2);
-    lua_pop(L, 1);
+    selection_getter_take(L, getter);
 
     /* Add event source for reading */
     loop = wl_display_get_event_loop(dpy);
@@ -336,44 +374,14 @@ luaA_selection_getter_new(lua_State *L)
     return 1;
 }
 
-/** Allocator for selection_getter objects.
- * \param L The Lua VM state.
- * \return The new selection_getter object.
- */
-static selection_getter_t *
-selection_getter_allocator(lua_State *L)
+/** Collector. Makes no Lua call. */
+static void
+selection_getter_wipe(selection_getter_t *getter)
 {
-    selection_getter_t *getter = lua_newuserdata(L, sizeof(selection_getter_t));
-    memset(getter, 0, sizeof(selection_getter_t));
     getter->ref = LUA_NOREF;
-    getter->read_fd = -1;
-
-    /* Associate the class metatable */
-    luaA_settype(L, &selection_getter_class);
-    lua_newtable(L);
-    lua_newtable(L);
-    lua_setmetatable(L, -2);
-    luaA_setuservalue(L, -2);
-    lua_pushvalue(L, -1);
-
-    return getter;
-}
-
-/** GC handler for selection_getter objects.
- */
-static int
-luaA_selection_getter_gc(lua_State *L)
-{
-    selection_getter_t *getter = luaL_checkudata(L, 1, "selection_getter");
-
     selection_getter_cleanup(getter);
-
-    if (getter->target) {
-        free(getter->target);
-        getter->target = NULL;
-    }
-
-    return 0;
+    free(getter->target);
+    getter->target = NULL;
 }
 
 /** Cancel every in-flight getter at hot-reload.
@@ -417,7 +425,6 @@ selection_getter_class_setup(lua_State *L)
     {
         LUA_OBJECT_META(selection_getter)
         LUA_CLASS_META
-        { "__gc", luaA_selection_getter_gc },
         { NULL, NULL }
     };
 
@@ -428,8 +435,8 @@ selection_getter_class_setup(lua_State *L)
 
     luaA_class_setup(L, &selection_getter_class, "selection_getter",
                      NULL,
-                     (lua_class_allocator_t) selection_getter_allocator,
-                     NULL,
+                     (lua_class_allocator_t) selection_getter_new,
+                     (lua_class_collector_t) selection_getter_wipe,
                      NULL,
                      luaA_class_index_miss_property, luaA_class_newindex_miss_property,
                      selection_getter_methods,
