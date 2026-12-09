@@ -34,6 +34,7 @@ void selection_transfer_handle_propertynotify(xcb_property_notify_event_t*);
 
 /* Wayland-specific: Create a new transfer object (called internally by selection_acquire) */
 void selection_transfer_create(lua_State *L, const char *mime_type, int fd);
+void selection_transfer_hot_reload(lua_State *L);
 
 #endif
 

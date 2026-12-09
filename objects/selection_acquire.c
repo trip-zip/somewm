@@ -26,6 +26,7 @@
 #include "common/luaobject.h"
 #include "common/lualib.h"
 #include "globalconf.h"
+#include "somewm_api.h"
 
 #include <string.h>
 #include <stdlib.h>
@@ -75,6 +76,8 @@ struct selection_acquire_t
     struct lua_primary_source *primary_source;
     /** Listener for source destroy */
     struct wl_listener destroy;
+    /** Pending idle that emits "release" */
+    struct wl_event_source *release_idle;
     /** Whether we still own the selection */
     bool active;
 };
@@ -104,13 +107,41 @@ selection_handle_selectionrequest(xcb_selection_request_event_t *ev)
     (void)ev;
 }
 
-/* Data source implementation */
-static void
-lua_data_source_send(struct wlr_data_source *wlr_source, const char *mime_type, int fd)
+/** Push an acquire from its tracking table.
+ * Selection objects are not in the object registry, so luaA_object_push cannot
+ * find them.
+ * \return false, with nothing pushed, if the acquire holds no ref.
+ */
+static bool
+selection_acquire_push(lua_State *L, selection_acquire_t *acquire)
 {
-    struct lua_data_source *source = wl_container_of(wlr_source, source, base);
-    selection_acquire_t *acquire = source->acquire;
+    if (acquire->ref == LUA_NOREF)
+        return false;
+    lua_pushliteral(L, REGISTRY_ACQUIRE_TABLE_INDEX);
+    lua_rawget(L, LUA_REGISTRYINDEX);
+    lua_rawgeti(L, -1, acquire->ref);
+    lua_remove(L, -2);
+    return true;
+}
+
+static void
+selection_acquire_unref(lua_State *L, selection_acquire_t *acquire)
+{
+    if (acquire->ref == LUA_NOREF)
+        return;
+    lua_pushliteral(L, REGISTRY_ACQUIRE_TABLE_INDEX);
+    lua_rawget(L, LUA_REGISTRYINDEX);
+    luaL_unref(L, -1, acquire->ref);
+    lua_pop(L, 1);
+    acquire->ref = LUA_NOREF;
+}
+
+/** Emit "request" with the target and a new transfer that owns fd. */
+static void
+selection_acquire_request(selection_acquire_t *acquire, const char *mime_type, int fd)
+{
     lua_State *L;
+    int top;
 
     if (!acquire || !acquire->active) {
         close(fd);
@@ -118,19 +149,26 @@ lua_data_source_send(struct wlr_data_source *wlr_source, const char *mime_type, 
     }
 
     L = globalconf_get_lua_State();
+    top = lua_gettop(L);
 
-    /* Push the acquire object */
-    luaA_object_push(L, acquire);
-
-    /* Create transfer object */
+    if (!selection_acquire_push(L, acquire)) {
+        close(fd);
+        return;
+    }
     selection_transfer_create(L, mime_type, fd);
-
-    /* Emit "request" signal with target and transfer */
     lua_pushstring(L, mime_type);
-    lua_pushvalue(L, -2); /* transfer object */
+    lua_pushvalue(L, -2);
     luaA_object_emit_signal(L, -4, "request", 2);
 
-    lua_pop(L, 2); /* pop transfer and acquire */
+    lua_settop(L, top);
+}
+
+/* Data source implementation */
+static void
+lua_data_source_send(struct wlr_data_source *wlr_source, const char *mime_type, int fd)
+{
+    struct lua_data_source *source = wl_container_of(wlr_source, source, base);
+    selection_acquire_request(source->acquire, mime_type, fd);
 }
 
 static void
@@ -152,28 +190,7 @@ lua_primary_source_send(struct wlr_primary_selection_source *wlr_source,
                         const char *mime_type, int fd)
 {
     struct lua_primary_source *source = wl_container_of(wlr_source, source, base);
-    selection_acquire_t *acquire = source->acquire;
-    lua_State *L;
-
-    if (!acquire || !acquire->active) {
-        close(fd);
-        return;
-    }
-
-    L = globalconf_get_lua_State();
-
-    /* Push the acquire object */
-    luaA_object_push(L, acquire);
-
-    /* Create transfer object */
-    selection_transfer_create(L, mime_type, fd);
-
-    /* Emit "request" signal with target and transfer */
-    lua_pushstring(L, mime_type);
-    lua_pushvalue(L, -2); /* transfer object */
-    luaA_object_emit_signal(L, -4, "request", 2);
-
-    lua_pop(L, 2); /* pop transfer and acquire */
+    selection_acquire_request(source->acquire, mime_type, fd);
 }
 
 static void
@@ -219,35 +236,53 @@ selection_acquire_clear_seat(selection_acquire_t *acquire)
     }
 }
 
-/** Handle source destroy (we lost ownership). */
+static void
+selection_acquire_release_idle(void *data)
+{
+    selection_acquire_t *acquire = data;
+    lua_State *L = globalconf_get_lua_State();
+
+    /* libwayland removes an idle source after it runs. */
+    acquire->release_idle = NULL;
+
+    if (!selection_acquire_push(L, acquire))
+        return;
+    luaA_object_emit_signal(L, -1, "release", 0);
+    lua_pop(L, 1);
+    selection_acquire_unref(L, acquire);
+}
+
+static void
+selection_acquire_remove_idle(selection_acquire_t *acquire)
+{
+    if (acquire->release_idle) {
+        wl_event_source_remove(acquire->release_idle);
+        acquire->release_idle = NULL;
+    }
+}
+
+/** Handle source destroy (we lost ownership).
+ * wlroots runs this from inside wlr_seat_set_selection while the seat still
+ * points at the source, so "release" waits for an idle callback: a handler
+ * that acquires again here would re-enter wlr_seat_set_selection on the
+ * source being destroyed. The ref stays until the idle has emitted.
+ */
 static void
 handle_source_destroy(struct wl_listener *listener, void *data)
 {
     selection_acquire_t *acquire = wl_container_of(listener, acquire, destroy);
-    lua_State *L = globalconf_get_lua_State();
 
-    if (!acquire->active)
-        return;
-
-    acquire->active = false;
+    selection_acquire_disconnect(acquire);
     acquire->source = NULL;
     acquire->primary_source = NULL;
 
-    /* Emit "release" signal */
-    luaA_object_push(L, acquire);
-    luaA_object_emit_signal(L, -1, "release", 0);
-    lua_pop(L, 1);
+    if (!acquire->active)
+        return;
+    acquire->active = false;
 
-    selection_acquire_disconnect(acquire);
-
-    /* Unreference the object */
-    if (acquire->ref != LUA_NOREF) {
-        lua_pushliteral(L, REGISTRY_ACQUIRE_TABLE_INDEX);
-        lua_rawget(L, LUA_REGISTRYINDEX);
-        luaL_unref(L, -1, acquire->ref);
-        lua_pop(L, 1);
-        acquire->ref = LUA_NOREF;
-    }
+    if (acquire->ref != LUA_NOREF && !acquire->release_idle)
+        acquire->release_idle = wl_event_loop_add_idle(some_get_event_loop(),
+                selection_acquire_release_idle, acquire);
 }
 
 /** Release selection ownership.
@@ -266,6 +301,22 @@ luaA_selection_acquire_release(lua_State *L)
     selection_acquire_clear_seat(acquire);
 
     return 0;
+}
+
+/** Mark the acquire at the top of the stack active and reference it.
+ * Runs before wlr_seat_set_selection, which emits set_selection before it
+ * returns: a watcher handler that acquires again from there destroys this
+ * source, and handle_source_destroy must see an active acquire with a ref.
+ */
+static void
+selection_acquire_take(lua_State *L, selection_acquire_t *acquire)
+{
+    acquire->active = true;
+    lua_pushliteral(L, REGISTRY_ACQUIRE_TABLE_INDEX);
+    lua_rawget(L, LUA_REGISTRYINDEX);
+    lua_pushvalue(L, -2);
+    acquire->ref = luaL_ref(L, -2);
+    lua_pop(L, 1);
 }
 
 /** Create a new selection acquire object.
@@ -289,11 +340,8 @@ luaA_selection_acquire_new(lua_State *L)
     lua_pop(L, 1);
 
     /* Create the acquire object */
-    acquire = (void *) selection_acquire_class.allocator(L);
+    acquire = selection_acquire_new(L);
     acquire->ref = LUA_NOREF;
-    acquire->source = NULL;
-    acquire->primary_source = NULL;
-    acquire->active = false;
     wl_list_init(&acquire->destroy.link);
 
     /* Determine selection type */
@@ -346,10 +394,9 @@ luaA_selection_acquire_new(lua_State *L)
         acquire->destroy.notify = handle_source_destroy;
         wl_signal_add(&source->base.events.destroy, &acquire->destroy);
 
-        /* Set as selection owner */
+        selection_acquire_take(L, acquire);
         wlr_seat_set_selection(seat, &source->base,
                                wl_display_get_serial(dpy));
-        acquire->active = true;
 
     } else {
         /* Create primary selection source */
@@ -387,18 +434,10 @@ luaA_selection_acquire_new(lua_State *L)
         acquire->destroy.notify = handle_source_destroy;
         wl_signal_add(&source->base.events.destroy, &acquire->destroy);
 
-        /* Set as selection owner */
+        selection_acquire_take(L, acquire);
         wlr_seat_set_primary_selection(seat, &source->base,
                                        wl_display_get_serial(dpy));
-        acquire->active = true;
     }
-
-    /* Reference the acquire object to keep it alive */
-    lua_pushliteral(L, REGISTRY_ACQUIRE_TABLE_INDEX);
-    lua_rawget(L, LUA_REGISTRYINDEX);
-    lua_pushvalue(L, -2);
-    acquire->ref = luaL_ref(L, -2);
-    lua_pop(L, 1);
 
     return 1;
 }
@@ -412,39 +451,24 @@ luaA_selection_acquire_get_active(lua_State *L, selection_acquire_t *acquire)
     return 1;
 }
 
-/** Allocator for selection_acquire objects.
+/** Collector. An acquire that still owns a source is only collected while
+ * its state closes. The seat outlives the state and keeps the source, so the
+ * source forgets the acquire and closes the pipe of any later paste.
+ * Makes no Lua call.
  */
-static selection_acquire_t *
-selection_acquire_allocator(lua_State *L)
+static void
+selection_acquire_wipe(selection_acquire_t *acquire)
 {
-    selection_acquire_t *acquire = lua_newuserdata(L, sizeof(selection_acquire_t));
-    memset(acquire, 0, sizeof(selection_acquire_t));
     acquire->ref = LUA_NOREF;
-    wl_list_init(&acquire->destroy.link);
-
-    /* Associate the class metatable */
-    luaA_settype(L, &selection_acquire_class);
-    lua_newtable(L);
-    lua_newtable(L);
-    lua_setmetatable(L, -2);
-    luaA_setuservalue(L, -2);
-    lua_pushvalue(L, -1);
-
-    return acquire;
-}
-
-/** GC handler for selection_acquire objects.
- */
-static int
-luaA_selection_acquire_gc(lua_State *L)
-{
-    selection_acquire_t *acquire = luaL_checkudata(L, 1, "selection_acquire");
-
     selection_acquire_disconnect(acquire);
-
-    /* Note: sources are freed by wlr_data_source_destroy when selection changes */
-
-    return 0;
+    selection_acquire_remove_idle(acquire);
+    if (acquire->source)
+        acquire->source->acquire = NULL;
+    if (acquire->primary_source)
+        acquire->primary_source->acquire = NULL;
+    acquire->source = NULL;
+    acquire->primary_source = NULL;
+    acquire->active = false;
 }
 
 /** Release every acquire at hot-reload.
@@ -469,6 +493,7 @@ selection_acquire_hot_reload(lua_State *L)
             /* Unlink first, so clearing the seat cannot re-enter
              * handle_source_destroy on a half-torn object. */
             selection_acquire_disconnect(acquire);
+            selection_acquire_remove_idle(acquire);
             selection_acquire_clear_seat(acquire);
             acquire->active = false;
             acquire->source = NULL;
@@ -495,7 +520,6 @@ selection_acquire_class_setup(lua_State *L)
     {
         LUA_OBJECT_META(selection_acquire)
         LUA_CLASS_META
-        { "__gc", luaA_selection_acquire_gc },
         { "release", luaA_selection_acquire_release },
         { NULL, NULL }
     };
@@ -507,8 +531,8 @@ selection_acquire_class_setup(lua_State *L)
 
     luaA_class_setup(L, &selection_acquire_class, "selection_acquire",
                      NULL,
-                     (lua_class_allocator_t) selection_acquire_allocator,
-                     NULL,
+                     (lua_class_allocator_t) selection_acquire_new,
+                     (lua_class_collector_t) selection_acquire_wipe,
                      NULL,
                      luaA_class_index_miss_property, luaA_class_newindex_miss_property,
                      selection_acquire_methods,

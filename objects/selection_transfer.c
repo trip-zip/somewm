@@ -24,10 +24,16 @@
 #include "common/luaobject.h"
 #include "common/lualib.h"
 #include "globalconf.h"
+#include "somewm_api.h"
 
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <xcb/xcb.h>
+
+#define REGISTRY_TRANSFER_TABLE_INDEX "somewm_selection_transfers"
 
 typedef struct selection_transfer_t
 {
@@ -36,8 +42,16 @@ typedef struct selection_transfer_t
     int fd;
     /** MIME type being transferred */
     char *mime_type;
-    /** Whether transfer is complete */
+    /** Whether send has been called */
     bool finished;
+    /** Lua registry reference that keeps the transfer alive while bytes are pending */
+    int ref;
+    /** Writable fd source while bytes are pending */
+    struct wl_event_source *write_source;
+    /** Bytes the pipe has not taken yet */
+    char *pending;
+    size_t pending_len;
+    size_t pending_off;
 } selection_transfer_t;
 
 static lua_class_t selection_transfer_class;
@@ -59,6 +73,75 @@ selection_transfer_reject(xcb_window_t requestor, xcb_atom_t selection,
     (void)selection;
     (void)target;
     (void)time;
+}
+
+/** Remove the write source, close the fd and free the pending bytes.
+ * Makes no Lua call.
+ */
+static void
+selection_transfer_close(selection_transfer_t *transfer)
+{
+    if (transfer->write_source) {
+        wl_event_source_remove(transfer->write_source);
+        transfer->write_source = NULL;
+    }
+    if (transfer->fd >= 0) {
+        close(transfer->fd);
+        transfer->fd = -1;
+    }
+    free(transfer->pending);
+    transfer->pending = NULL;
+    transfer->pending_len = 0;
+    transfer->pending_off = 0;
+}
+
+/** Write data from *off on until all of it is written or the pipe is full.
+ * \return 1 if the pipe is full, 0 when everything is written, -1 on error.
+ */
+static int
+selection_transfer_write(selection_transfer_t *transfer, const char *data, size_t len, size_t *off)
+{
+    while (*off < len) {
+        ssize_t n = write(transfer->fd, data + *off, len - *off);
+        if (n >= 0) {
+            *off += (size_t) n;
+        } else if (errno == EINTR) {
+            continue;
+        } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            return 1;
+        } else {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int
+selection_transfer_write_handler(int fd, uint32_t mask, void *data)
+{
+    selection_transfer_t *transfer = data;
+    lua_State *L;
+
+    if (mask & WL_EVENT_WRITABLE) {
+        int r = selection_transfer_write(transfer, transfer->pending,
+                transfer->pending_len, &transfer->pending_off);
+        if (r == 1 && !(mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)))
+            return 0;
+    } else if (!(mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR))) {
+        return 0;
+    }
+
+    selection_transfer_close(transfer);
+
+    if (transfer->ref != LUA_NOREF) {
+        L = globalconf_get_lua_State();
+        lua_pushliteral(L, REGISTRY_TRANSFER_TABLE_INDEX);
+        lua_rawget(L, LUA_REGISTRYINDEX);
+        luaL_unref(L, -1, transfer->ref);
+        lua_pop(L, 1);
+        transfer->ref = LUA_NOREF;
+    }
+    return 0;
 }
 
 /** Begin a selection transfer (X11-only).
@@ -108,7 +191,7 @@ luaA_selection_transfer_send(lua_State *L)
 {
     selection_transfer_t *transfer = luaA_checkudata(L, 1, &selection_transfer_class);
     const char *data;
-    size_t data_len;
+    size_t data_len, off = 0;
 
     if (transfer->finished || transfer->fd < 0) {
         return luaL_error(L, "Transfer already finished or invalid fd");
@@ -123,26 +206,32 @@ luaA_selection_transfer_send(lua_State *L)
     }
 
     data = lua_tolstring(L, -1, &data_len);
-    lua_pop(L, 1);
-
-    /* Write data to fd */
-    if (data && data_len > 0) {
-        ssize_t written = 0;
-        while ((size_t)written < data_len) {
-            ssize_t n = write(transfer->fd, data + written, data_len - written);
-            if (n < 0) {
-                /* Write error - close and finish */
-                break;
-            }
-            written += n;
-        }
-    }
-
-    /* Close fd and mark finished */
-    close(transfer->fd);
-    transfer->fd = -1;
     transfer->finished = true;
 
+    /* The fd is non-blocking, so a reader on this thread (a getter of our own
+     * acquire) can drain the pipe. What the pipe does not take is written from
+     * the event loop. */
+    if (data && selection_transfer_write(transfer, data, data_len, &off) == 1) {
+        transfer->pending_len = data_len - off;
+        transfer->pending = malloc(transfer->pending_len);
+        if (transfer->pending) {
+            memcpy(transfer->pending, data + off, transfer->pending_len);
+            transfer->write_source = wl_event_loop_add_fd(some_get_event_loop(),
+                    transfer->fd, WL_EVENT_WRITABLE,
+                    selection_transfer_write_handler, transfer);
+        }
+        if (transfer->write_source) {
+            lua_pushliteral(L, REGISTRY_TRANSFER_TABLE_INDEX);
+            lua_rawget(L, LUA_REGISTRYINDEX);
+            lua_pushvalue(L, 1);
+            transfer->ref = luaL_ref(L, -2);
+            lua_pop(L, 2);
+            return 0;
+        }
+    }
+    lua_pop(L, 1);
+
+    selection_transfer_close(transfer);
     return 0;
 }
 
@@ -161,46 +250,16 @@ luaA_selection_transfer_get_mime_type(lua_State *L, selection_transfer_t *transf
     return 1;
 }
 
-/** Allocator for selection_transfer objects.
- * \param L The Lua VM state.
- * \return The new selection_transfer object.
+/** Collector. A transfer with bytes pending is only collected while its state
+ * closes. Makes no Lua call.
  */
-static selection_transfer_t *
-selection_transfer_allocator(lua_State *L)
+static void
+selection_transfer_wipe(selection_transfer_t *transfer)
 {
-    selection_transfer_t *transfer = lua_newuserdata(L, sizeof(selection_transfer_t));
-    memset(transfer, 0, sizeof(selection_transfer_t));
-    transfer->fd = -1;
-
-    /* Associate the class metatable */
-    luaA_settype(L, &selection_transfer_class);
-    lua_newtable(L);
-    lua_newtable(L);
-    lua_setmetatable(L, -2);
-    luaA_setuservalue(L, -2);
-    lua_pushvalue(L, -1);
-
-    return transfer;
-}
-
-/** GC handler for selection_transfer objects.
- */
-static int
-luaA_selection_transfer_gc(lua_State *L)
-{
-    selection_transfer_t *transfer = luaL_checkudata(L, 1, "selection_transfer");
-
-    if (transfer->fd >= 0) {
-        close(transfer->fd);
-        transfer->fd = -1;
-    }
-
-    if (transfer->mime_type) {
-        free(transfer->mime_type);
-        transfer->mime_type = NULL;
-    }
-
-    return 0;
+    transfer->ref = LUA_NOREF;
+    selection_transfer_close(transfer);
+    free(transfer->mime_type);
+    transfer->mime_type = NULL;
 }
 
 /** Create a new transfer object (called internally by selection_acquire).
@@ -212,10 +271,37 @@ luaA_selection_transfer_gc(lua_State *L)
 void
 selection_transfer_create(lua_State *L, const char *mime_type, int fd)
 {
-    selection_transfer_t *transfer = (void *) selection_transfer_class.allocator(L);
+    selection_transfer_t *transfer = selection_transfer_new(L);
+    int flags = fcntl(fd, F_GETFL);
+
+    if (flags >= 0)
+        fcntl(fd, F_SETFL, flags | O_NONBLOCK);
     transfer->fd = fd;
+    transfer->ref = LUA_NOREF;
     transfer->mime_type = strdup(mime_type);
-    transfer->finished = false;
+}
+
+/** Abort every transfer with bytes pending at hot-reload.
+ * The write source points into userdata of the state being closed. Runs before
+ * the state is swapped, while the tracking table is still readable.
+ */
+void
+selection_transfer_hot_reload(lua_State *L)
+{
+    lua_pushliteral(L, REGISTRY_TRANSFER_TABLE_INDEX);
+    lua_rawget(L, LUA_REGISTRYINDEX);
+
+    lua_pushnil(L);
+    while (lua_next(L, -2) != 0) {
+        selection_transfer_t *transfer = luaA_toudata(L, -1, &selection_transfer_class);
+        if (transfer) {
+            /* Dropped, not unref'd: the ref belongs to the old state. */
+            transfer->ref = LUA_NOREF;
+            selection_transfer_close(transfer);
+        }
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
 }
 
 void
@@ -231,15 +317,19 @@ selection_transfer_class_setup(lua_State *L)
     {
         LUA_OBJECT_META(selection_transfer)
         LUA_CLASS_META
-        { "__gc", luaA_selection_transfer_gc },
         { "send", luaA_selection_transfer_send },
         { NULL, NULL }
     };
 
+    /* Create registry table for tracking transfers with bytes pending */
+    lua_pushliteral(L, REGISTRY_TRANSFER_TABLE_INDEX);
+    lua_newtable(L);
+    lua_rawset(L, LUA_REGISTRYINDEX);
+
     luaA_class_setup(L, &selection_transfer_class, "selection_transfer",
                      NULL,
-                     (lua_class_allocator_t) selection_transfer_allocator,
-                     NULL,
+                     (lua_class_allocator_t) selection_transfer_new,
+                     (lua_class_collector_t) selection_transfer_wipe,
                      NULL,
                      luaA_class_index_miss_property, luaA_class_newindex_miss_property,
                      selection_transfer_methods,
