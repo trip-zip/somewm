@@ -26,6 +26,12 @@ local surfaces = {}  -- keyed by screen
 local interactive_screen = nil
 local password = ""
 local grabber = nil
+local failed_attempts = 0
+local failure_recent = false  -- for 2 seconds after a failure PAM set no delay on
+local caps_lock = false
+local verifying = false  -- from Return until the attempt has a result
+local countdown = nil  -- refreshes the status each second while PAM delays
+local failure_flash = nil  -- ends failure_recent
 
 -- Widget references (for interactive surface)
 local password_dots = nil
@@ -76,6 +82,41 @@ local function set_status(text, is_error)
     if not status_text then return end
     local color = is_error and config.error_color or config.fg_color
     status_text.markup = string.format('<span foreground="%s">%s</span>', color, text)
+end
+
+-- The only writer of the status text besides "Verifying...". Starts the
+-- countdown while PAM delays the next attempt and stops it at 0.
+local function refresh_status()
+    local delay, message = awesome._auth_status()
+    if delay > 0 then
+        if not countdown.started then countdown:start() end
+    elseif countdown.started then
+        countdown:stop()
+    end
+    -- The delay text adds its own period after the reason.
+    local reason = message
+        and gears.string.xml_escape((message:gsub("%s+$", ""):gsub("%.$", "")))
+        or "Wrong password"
+    if delay > 0 then
+        set_status(string.format("%s. Try again in %ds", reason, math.ceil(delay)), true)
+    elseif failure_recent then
+        set_status(reason, true)
+    elseif caps_lock then
+        set_status("Caps Lock is on", true)
+    elseif failed_attempts == 1 then
+        set_status("Enter password to unlock (1 failed attempt)", false)
+    elseif failed_attempts > 1 then
+        set_status(string.format("Enter password to unlock (%d failed attempts)",
+            failed_attempts), false)
+    else
+        set_status("Enter password to unlock", false)
+    end
+end
+
+local function stop_status_timers()
+    failure_recent = false
+    if countdown.started then countdown:stop() end
+    if failure_flash.started then failure_flash:stop() end
 end
 
 -- Build the interactive layout (clock + date + password + status)
@@ -312,6 +353,16 @@ function lockscreen.init(opts)
         config.wallpaper = gears.surface.load(config.wallpaper)
     end
 
+    countdown = gears.timer({ timeout = 1, callback = refresh_status })
+    failure_flash = gears.timer({
+        timeout = 2,
+        single_shot = true,
+        callback = function()
+            failure_recent = false
+            refresh_status()
+        end,
+    })
+
     -- Build surfaces for all screens
     rebuild_surfaces()
 
@@ -371,7 +422,11 @@ function lockscreen.init(opts)
     awesome.connect_signal("lock::activate", function()
         password = ""
         if password_dots then password_dots.text = "" end
-        set_status("Enter password to unlock", false)
+        failed_attempts = 0
+        caps_lock = false
+        verifying = false
+        stop_status_timers()
+        refresh_status()
 
         -- Show all lock surfaces
         set_visibility_all_surfaces(true)
@@ -384,24 +439,31 @@ function lockscreen.init(opts)
             -- them right away, it is computationally more efficient.
             mask_modkeys = true,
             keypressed_callback = function(_, mod, key, _)
+                caps_lock = mod ~= nil and has_caps_lock(mod)
                 if key == "Return" then
+                    if verifying or awesome._auth_status() > 0 then return end
+                    verifying = true
                     set_status("Verifying...", false)
                     gears.timer.start_new(0.05, function()
+                        verifying = false
                         if awesome.authenticate(password) then
                             awesome.unlock()
                         else
+                            failed_attempts = failed_attempts + 1
                             password = ""
                             if password_dots then password_dots.text = "" end
-                            set_status("Wrong password, try again", true)
-                            gears.timer.start_new(2, function()
-                                if awesome.locked then
-                                    set_status("Enter password to unlock", false)
-                                end
-                                return false
-                            end)
+                            if awesome._auth_status() > 0 then
+                                failure_recent = false
+                                failure_flash:stop()
+                            else
+                                failure_recent = true
+                                failure_flash:again()
+                            end
+                            refresh_status()
                         end
                         return false
                     end)
+                    return
                 elseif key == "BackSpace" then
                     if #password > 0 then
                         -- Keygrabber delivers one character per event, so
@@ -432,15 +494,7 @@ function lockscreen.init(opts)
                         password_dots.text = string.rep("\xE2\x97\x8F", utf8_len(password))
                     end
                 end
-                -- Show caps lock warning when typing (but not over error messages)
-                if mod and has_caps_lock(mod) and awesome.locked then
-                    if not status_text or not status_text.markup
-                        or not status_text.markup:find("Wrong password") then
-                        set_status("Caps Lock is on", true)
-                    end
-                elseif password == "" and key ~= "Return" then
-                    set_status("Enter password to unlock", false)
-                end
+                refresh_status()
             end,
         })
     end)
@@ -450,6 +504,7 @@ function lockscreen.init(opts)
         set_visibility_all_surfaces(false)
         password = ""
         if password_dots then password_dots.text = "" end
+        stop_status_timers()
         if grabber then
             grabber:stop()
             grabber = nil

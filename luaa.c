@@ -66,6 +66,7 @@ static lua_State *luaA_create_fresh_state(void);
 #include <limits.h>
 #include <setjmp.h>
 #include <dlfcn.h>
+#include <time.h>
 
 /* Includes merged from objects/awesome.c */
 #include "somewm_api.h"
@@ -185,6 +186,9 @@ luaA_class_handlers_t mouse_handlers = {LUA_REFNIL, LUA_REFNIL};
 /* Lock state for Lua-controlled lockscreen */
 static int lua_locked = 0;           /* Is session locked via Lua API? */
 static int lua_authenticated = 0;    /* Has authenticate() succeeded since last lock? */
+/* CLOCK_MONOTONIC microseconds before which authenticate() checks no password */
+static int64_t lua_auth_deadline_usec = 0;
+static char lua_auth_message[PAM_AUTH_MSG_LEN];  /* PAM's text from the last failure */
 static drawin_t *lua_lock_surface = NULL;  /* Registered lock surface (wibox) */
 static int lua_lock_surface_ref = LUA_NOREF;  /* Lua registry ref to prevent GC */
 
@@ -1655,6 +1659,7 @@ luaA_awesome_lock(lua_State *L)
 
 	lua_locked = 1;
 	lua_authenticated = 0;  /* Reset auth on new lock */
+	lua_auth_message[0] = '\0';
 
 	/* Activate lock in compositor (input routing, layer changes) */
 	some_activate_lua_lock();
@@ -1853,28 +1858,63 @@ lock_hot_reload(lua_State *L, bool lua_safe)
 	lua_lock_cover_count = 0;
 }
 
+static int64_t
+auth_now_usec(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+}
+
 /** awesome.authenticate(password) - Verify password via PAM
  * Returns true if password matches current user
  * On success, sets authenticated=true (allowing unlock())
  * On failure, authenticated remains false
+ * Before the failure delay PAM requested ends, returns false without
+ * calling PAM or emitting lock::auth_failed
  */
 static int
 luaA_awesome_authenticate(lua_State *L)
 {
 	const char *password = luaL_checkstring(L, 1);
+	unsigned delay_usec;
+
+	if (auth_now_usec() < lua_auth_deadline_usec) {
+		lua_pushboolean(L, 0);
+		return 1;
+	}
 
 	/* Authenticate via PAM (from pam_auth.c)
 	 * Note: pam_authenticate_user() clears the password from memory */
-	int success = pam_authenticate_user(password);
+	int success = pam_authenticate_user(password, &delay_usec,
+	                                    lua_auth_message);
 
 	if (success) {
 		lua_authenticated = 1;
+		lua_auth_message[0] = '\0';
 	} else {
+		lua_auth_deadline_usec = auth_now_usec() + delay_usec;
 		luaA_emit_signal_global_with_stack(L, "lock::auth_failed", 0);
 	}
 
 	lua_pushboolean(L, success);
 	return 1;
+}
+
+/* Private to the bundled lockscreen. Returns the seconds left before
+ * authenticate() checks a password (0 when none) and PAM's message from the
+ * last failure, or nil when it sent none. */
+static int
+luaA_awesome_auth_status(lua_State *L)
+{
+	int64_t left = lua_auth_deadline_usec - auth_now_usec();
+
+	lua_pushnumber(L, left > 0 ? (double)left / 1e6 : 0);
+	if (lua_auth_message[0])
+		lua_pushstring(L, lua_auth_message);
+	else
+		lua_pushnil(L);
+	return 2;
 }
 
 /* ==========================================================================
@@ -2429,6 +2469,7 @@ const luaL_Reg awesome_methods[] = {
 	{ "remove_lock_cover", luaA_awesome_remove_lock_cover },
 	{ "clear_lock_covers", luaA_awesome_clear_lock_covers },
 	{ "authenticate", luaA_awesome_authenticate },
+	{ "_auth_status", luaA_awesome_auth_status },
 	/* Idle timeout API methods */
 	{ "set_idle_timeout", luaA_awesome_set_idle_timeout },
 	{ "clear_idle_timeout", luaA_awesome_clear_idle_timeout },

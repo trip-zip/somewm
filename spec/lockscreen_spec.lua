@@ -22,6 +22,10 @@ local function make_fake_wibox(args)
     }, { __index = function(_, k) return nil end })
 end
 
+-- Every table the module passes to wibox.widget(), so tests can find the
+-- status line
+local declared = {}
+
 -- Helper to make a callable widget constructor
 local function make_widget_constructor()
     return setmetatable({}, {
@@ -43,6 +47,11 @@ describe("lockscreen module", function()
     local keygrabber_callback
     local signals = {}
     local lock_covers = {}
+    -- What the stubbed awesome._auth_status reports, and what a failed
+    -- authenticate sets it to
+    local auth = { delay = 0, message = nil, fail_delay = 0, fail_message = nil }
+    local authenticate_calls = {}
+    local timers = {}
 
     -- Set up all mocks (called once)
     setup(function()
@@ -100,11 +109,19 @@ describe("lockscreen module", function()
         end
 
         function _G.awesome.authenticate(password)
+            table.insert(authenticate_calls, password)
             if password == "testpass123" then
                 _G.awesome.authenticated = true
+                auth.message = nil
                 return true
             end
+            auth.delay = auth.fail_delay
+            auth.message = auth.fail_message
             return false
+        end
+
+        function _G.awesome._auth_status()
+            return auth.delay, auth.message
         end
 
         function _G.awesome.set_lock_surface(wb)
@@ -143,7 +160,10 @@ describe("lockscreen module", function()
                 textbox = make_widget_constructor(),
                 base = { make_widget = make_widget_constructor() },
             }, {
-                __call = function(_, args) return args or {} end,
+                __call = function(_, args)
+                    table.insert(declared, args)
+                    return args or {}
+                end,
             }),
             container = {
                 margin = make_widget_constructor(),
@@ -174,11 +194,26 @@ describe("lockscreen module", function()
             }),
         }
 
-        -- Mock gears.timer
+        -- Mock gears.timer: start_new runs at once, constructed timers run
+        -- only when a test fires them
         package.loaded["gears"] = {
-            timer = {
+            timer = setmetatable({
                 start_new = function(_, fn) fn() return {} end,
-            },
+            }, {
+                __call = function(_, args)
+                    local t = { started = false, timeout = args.timeout }
+                    function t:start() self.started = true end
+                    function t:stop() self.started = false end
+                    function t:again() self.started = true end
+                    function t:fire()
+                        if args.single_shot then self.started = false end
+                        args.callback()
+                    end
+                    table.insert(timers, t)
+                    return t
+                end,
+            }),
+            string = require("gears.string"),
         }
 
         -- Mock beautiful (empty theme, so defaults are used)
@@ -200,6 +235,11 @@ describe("lockscreen module", function()
         package.loaded["lockscreen"] = nil
         signals = {}
         lock_covers = {}
+        for k in pairs(declared) do declared[k] = nil end
+        timers = {}
+        authenticate_calls = {}
+        auth.delay, auth.message = 0, nil
+        auth.fail_delay, auth.fail_message = 0, nil
         keygrabber_callback = nil
         _G.awesome.locked = false
         _G.awesome.authenticated = false
@@ -308,6 +348,99 @@ describe("lockscreen module", function()
             keygrabber_callback(nil, {}, "Shift_L", nil)
             keygrabber_callback(nil, {}, "Control_L", nil)
             assert.truthy(true)
+        end)
+    end)
+
+    describe("failed attempts and PAM delay", function()
+        local function status()
+            for _, w in ipairs(declared) do
+                if w.text == "Enter password to unlock" then
+                    return w.markup or ""
+                end
+            end
+            error("no status textbox")
+        end
+
+        local function timer_with(timeout)
+            for _, t in ipairs(timers) do
+                if t.timeout == timeout then return t end
+            end
+            error("no timer with timeout " .. timeout)
+        end
+
+        local function type_and_return(text)
+            for c in text:gmatch(".") do
+                keygrabber_callback(nil, {}, c, nil)
+            end
+            keygrabber_callback(nil, {}, "Return", nil)
+        end
+
+        before_each(function()
+            lockscreen = fresh_lockscreen()
+            lockscreen.init()
+            _G.awesome.lock()
+        end)
+
+        it("counts one failed attempt after the error clears", function()
+            type_and_return("wrong")
+            assert.truthy(status():find(">Wrong password<", 1, true))
+            timer_with(2):fire()
+            assert.truthy(status():find(
+                ">Enter password to unlock (1 failed attempt)<", 1, true))
+        end)
+
+        it("counts two failed attempts", function()
+            type_and_return("wrong")
+            timer_with(2):fire()
+            type_and_return("wrong")
+            timer_with(2):fire()
+            assert.truthy(status():find(
+                ">Enter password to unlock (2 failed attempts)<", 1, true))
+        end)
+
+        it("resets the count on a new lock", function()
+            type_and_return("wrong")
+            timer_with(2):fire()
+            type_and_return("testpass123")
+            assert.is_false(_G.awesome.locked)
+            _G.awesome.lock()
+            assert.truthy(status():find(">Enter password to unlock<", 1, true))
+        end)
+
+        it("shows the countdown while PAM delays", function()
+            auth.fail_delay = 3
+            type_and_return("wrong")
+            assert.truthy(status():find(">Wrong password. Try again in 3s<", 1, true))
+            local countdown = timer_with(1)
+            assert.is_true(countdown.started)
+            auth.delay = 0
+            countdown:fire()
+            assert.is_false(countdown.started)
+            assert.truthy(status():find(
+                ">Enter password to unlock (1 failed attempt)<", 1, true))
+        end)
+
+        it("ignores Return during a delay and keeps the password", function()
+            auth.delay = 3
+            type_and_return("abc")
+            assert.are.equal(0, #authenticate_calls)
+            auth.delay = 0
+            keygrabber_callback(nil, {}, "Return", nil)
+            assert.are.same({ "abc" }, authenticate_calls)
+        end)
+
+        it("drops the trailing period of PAM's message before the countdown", function()
+            auth.fail_delay = 3
+            auth.fail_message = "Locked."
+            type_and_return("wrong")
+            assert.truthy(status():find(">Locked. Try again in 3s<", 1, true))
+        end)
+
+        it("escapes PAM's message", function()
+            auth.fail_message = "Account locked <5 min>"
+            type_and_return("wrong")
+            assert.truthy(status():find(">Account locked &lt;5 min&gt;<", 1, true))
+            assert.falsy(status():find("<5", 1, true))
         end)
     end)
 
