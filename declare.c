@@ -112,6 +112,7 @@ struct declare_band {
     size_t scrollbar_records_len;
 	Clay_Context *clay;
 	void *arena;
+	size_t arena_bytes;
 	struct render_state *render;
 	float scale;
 	/* The last frame's readback for the tree dump: what the solve
@@ -4143,6 +4144,7 @@ declare_band_init(struct declare_band *band, struct wlr_output *wlr_output)
         allocation_failures--;
     } else if (posix_memalign(&band->arena, page, allocation_size) == 0) {
         madvise(band->arena, allocation_size, MADV_NOHUGEPAGE);
+        band->arena_bytes = allocation_size;
     }
     if (!band->arena) return;
 	band->clay = Clay_Initialize(
@@ -4152,6 +4154,7 @@ declare_band_init(struct declare_band *band, struct wlr_output *wlr_output)
     if (!band->clay) {
         free(band->arena);
         band->arena = NULL;
+        band->arena_bytes = 0;
         return;
     }
 
@@ -4184,6 +4187,7 @@ declare_band_wipe(struct declare_band *band)
     free(band->transition_baselines);
 	render_destroy(band->render, &client_hooks);
 	free(band->arena);
+	band->arena_bytes = 0;
 	p_delete(&band->records);
 	band->records_len = band->records_cap = 0;
 }
@@ -5875,6 +5879,22 @@ dump_band(buffer_t *buf, struct declare_band *band, Monitor *m)
 	buffer_adds(buf, "  realized:\n");
 	render_walk(band->render, &client_hooks, dump_node, buf);
 	Clay_SetCurrentContext(previous);
+}
+
+void
+declare_memory(size_t *raster_bytes, size_t *arena_bytes)
+{
+	Monitor *m;
+
+	*raster_bytes = *arena_bytes = 0;
+	wl_list_for_each(m, &mons, link) {
+		if (!m->declare)
+			continue;
+		struct declare_band *band = &m->declare->band;
+		if (band->render)
+			*raster_bytes += render_raster_bytes(band->render);
+		*arena_bytes += band->arena_bytes;
+	}
 }
 
 char *

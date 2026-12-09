@@ -55,6 +55,9 @@ static lua_State *luaA_create_fresh_state(void);
 #ifdef HAVE_EXECINFO
 #include <execinfo.h>
 #endif
+#ifdef HAVE_MALLINFO2
+#include <malloc.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1564,6 +1567,61 @@ luaA_awesome_clay_tree(lua_State *L)
 	return 1;
 }
 
+/* awesome._memory_stats(): the table somewm.memory.stats() returns. Reads
+ * existing totals only. rss_bytes and malloc are absent when the platform
+ * cannot answer. */
+static int
+luaA_awesome_memory_stats(lua_State *L)
+{
+	size_t raster_bytes, arena_bytes, wallpaper_bytes = 0;
+	unsigned long size, resident;
+	cairo_surface_t *wallpaper = globalconf.wallpaper;
+	FILE *statm;
+
+	lua_createtable(L, 0, 6);
+
+	statm = fopen("/proc/self/statm", "r");
+	if (statm) {
+		if (fscanf(statm, "%lu %lu", &size, &resident) == 2) {
+			lua_pushinteger(L, (lua_Integer)((size_t)resident
+				* (size_t)sysconf(_SC_PAGESIZE)));
+			lua_setfield(L, -2, "rss_bytes");
+		}
+		fclose(statm);
+	}
+
+	/* No collection runs here: the count is the heap as the caller left it. */
+	lua_pushinteger(L, (lua_Integer)lua_gc(L, LUA_GCCOUNT, 0) * 1024
+		+ (lua_Integer)lua_gc(L, LUA_GCCOUNTB, 0));
+	lua_setfield(L, -2, "lua_bytes");
+
+	declare_memory(&raster_bytes, &arena_bytes);
+	lua_pushinteger(L, (lua_Integer)raster_bytes);
+	lua_setfield(L, -2, "raster_bytes");
+	lua_pushinteger(L, (lua_Integer)arena_bytes);
+	lua_setfield(L, -2, "arena_bytes");
+
+	if (wallpaper && cairo_surface_status(wallpaper) == CAIRO_STATUS_SUCCESS
+	    && cairo_surface_get_type(wallpaper) == CAIRO_SURFACE_TYPE_IMAGE)
+		wallpaper_bytes = (size_t)cairo_image_surface_get_stride(wallpaper)
+			* (size_t)cairo_image_surface_get_height(wallpaper);
+	lua_pushinteger(L, (lua_Integer)wallpaper_bytes);
+	lua_setfield(L, -2, "wallpaper_bytes");
+
+#ifdef HAVE_MALLINFO2
+	/* glibc reports its main arena only: allocations other threads make
+	 * in their own arenas are not counted. */
+	struct mallinfo2 mi = mallinfo2();
+	lua_createtable(L, 0, 2);
+	lua_pushinteger(L, (lua_Integer)(mi.uordblks + mi.hblkhd));
+	lua_setfield(L, -2, "used_bytes");
+	lua_pushinteger(L, (lua_Integer)mi.fordblks);
+	lua_setfield(L, -2, "free_bytes");
+	lua_setfield(L, -2, "malloc");
+#endif
+	return 1;
+}
+
 static int
 luaA_awesome_clay_scroll_get(lua_State *L)
 {
@@ -2449,6 +2507,7 @@ const luaL_Reg awesome_methods[] = {
 	{ "_test_redeclare", luaA_awesome_test_redeclare },
 	{ "_clay_dirty", luaA_awesome_clay_dirty },
 	{ "_clay_tree", luaA_awesome_clay_tree },
+	{ "_memory_stats", luaA_awesome_memory_stats },
 	{ "_clay_scroll_get", luaA_awesome_clay_scroll_get },
 	{ "_clay_scroll_set", luaA_awesome_clay_scroll_set },
 	{ "_clay_font", luaA_awesome_clay_font },

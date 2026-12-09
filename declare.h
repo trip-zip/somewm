@@ -164,6 +164,10 @@ declare_userdata_handle(void *userdata)
  * divergence. The caller frees the string. */
 char *declare_dump(struct Monitor *only);
 
+/* Totals over the outputs declare_dump walks: render_raster_bytes of each
+ * band's render state, and the bytes allocated for each band's Clay arena. */
+void declare_memory(size_t *raster_bytes, size_t *arena_bytes);
+
 /* What is under a layout point, by walking the declared tree: the retained
  * draw order from the top, the output under the point first, then the other
  * outputs', so chrome overhanging onto a neighbor is still found. While the

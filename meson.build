@@ -72,6 +72,7 @@ have_3fg_drag = cc.has_function('libinput_device_config_3fg_drag_get_finger_coun
 execinfo_dep = cc.find_library('execinfo', required: false)
 have_execinfo = cc.has_function('backtrace_symbols_fd', prefix: '#include <execinfo.h>',
                                 dependencies: execinfo_dep)
+have_mallinfo2 = cc.has_function('mallinfo2', prefix: '#include <malloc.h>')
 dbus = dependency('dbus-1')
 glib = dependency('glib-2.0')
 gio = dependency('gio-2.0')
@@ -410,6 +411,10 @@ endif
 
 if have_execinfo
   add_project_arguments('-DHAVE_EXECINFO', language: 'c')
+endif
+
+if have_mallinfo2
+  add_project_arguments('-DHAVE_MALLINFO2', language: 'c')
 endif
 
 if get_option('test_pam')
