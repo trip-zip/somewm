@@ -32,6 +32,7 @@ void selection_transfer_begin(lua_State*, int, xcb_window_t, xcb_atom_t,
 
 /* Wayland-specific: Create a new transfer object (called internally by selection_acquire) */
 void selection_transfer_create(lua_State *L, const char *mime_type, int fd);
+void selection_transfer_hot_reload(lua_State *L);
 
 #endif
 
