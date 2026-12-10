@@ -15,6 +15,9 @@ All notable changes to somewm will be documented in this file.
 - `selection.watcher`, `selection.acquire` and `selection.getter` deliver
   their signals (`selection_changed`, `request`, `release`, `data`,
   `data_end`). None of them reached a config before.
+- Unplugging a monitor repeatedly no longer grows
+  `awful.permissions.saved_tags`. Each removal replaces that output's
+  saved tags.
 
 ## [1.4.7] - 2026-10-28
 

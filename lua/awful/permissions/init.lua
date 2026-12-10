@@ -928,10 +928,15 @@ screen.connect_signal("request::focus_restore", permissions.focus_restore)
 --
 -- Used by `permissions.tag_screen` to save tag state when a screen is removed,
 -- and by `somewmrc.lua` `request::desktop_decoration` to restore tags when the
--- screen reconnects.
+-- screen reconnects. Each removal of an output replaces that output's list.
 --
 -- @table[opt={}] awful.permissions.saved_tags
 permissions.saved_tags = {}
+
+-- Outputs whose saved list was started by the removal now in progress.
+-- Cleared on screen "removed", so the next removal of the same output
+-- replaces the list instead of appending to it.
+local saving = {}
 
 --- Default handler for tag screen removal (somewm-specific).
 --
@@ -955,7 +960,8 @@ function permissions.tag_screen(t, context)
     local s = t.screen
     local output_name = s and s.output and s.output.name
     if not output_name then return end
-    if not permissions.saved_tags[output_name] then
+    if not saving[output_name] then
+        saving[output_name] = true
         permissions.saved_tags[output_name] = {}
     end
     table.insert(permissions.saved_tags[output_name], {
@@ -971,6 +977,11 @@ end
 
 -- Connect default handler for tag screen removal (somewm-specific)
 tag.connect_signal("request::screen", permissions.tag_screen)
+
+screen.connect_signal("removed", function(s)
+    local output_name = s.output and s.output.name
+    if output_name then saving[output_name] = nil end
+end)
 
 return permissions
 
