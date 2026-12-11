@@ -18,6 +18,9 @@ All notable changes to somewm will be documented in this file.
 - Unplugging a monitor repeatedly no longer grows
   `awful.permissions.saved_tags`. Each removal replaces that output's
   saved tags.
+- A config that scans `.desktop` files at startup, or uses lgi's
+  `Gio.Async`, no longer ends the session at random with
+  `attempt to call a number value` under LuaJIT.
 
 ## [1.4.7] - 2026-10-28
 
