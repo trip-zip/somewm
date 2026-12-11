@@ -35,6 +35,7 @@ All notable changes to somewm will be documented in this file.
 
 ### Fixed
 
+- Every key binding that matches a key press or release now runs, the most recently added first. Before, only the first one added ran, so a second binding on the same keys did nothing.
 - Unplugging a monitor repeatedly no longer grows `awful.permissions.saved_tags`. Each removal replaces that output's saved tags.
 - Scrolling, or releasing a button, over a layer surface or an X11 menu no longer fires root or client button bindings.
 - A button binding with the `"Any"` modifier fires once per press, and works on the desktop.
