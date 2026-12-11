@@ -26,6 +26,8 @@
  *                            [--drag-icon] [--input-region WxH+X+Y]
  */
 
+#include <errno.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -323,8 +325,9 @@ int main(int argc, char *argv[]) {
         }
     }
 
-    signal(SIGTERM, handle_signal);
-    signal(SIGINT, handle_signal);
+    struct sigaction sa = { .sa_handler = handle_signal };
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGINT, &sa, NULL);
 
     g_display = wl_display_connect(NULL);
     if (!g_display) {
@@ -362,9 +365,34 @@ int main(int argc, char *argv[]) {
     fprintf(stderr, "[test-pointer-logger] running (app_id=%s, marker=%s)\n",
         g_app_id, g_marker ? g_marker : "(none)");
 
-    while (g_running && wl_display_dispatch(g_display) != -1) {
-        /* keep running */
+    /* wl_display_dispatch retries its poll on EINTR, so a SIGTERM that
+     * arrives after the last event would never end it. Poll with a timeout
+     * and recheck g_running instead. */
+    while (g_running) {
+        if (wl_display_dispatch_pending(g_display) == -1)
+            break;
+
+        if (wl_display_flush(g_display) == -1 && errno != EAGAIN)
+            break;
+
+        while (wl_display_prepare_read(g_display) != 0) {
+            if (wl_display_dispatch_pending(g_display) == -1)
+                goto done;
+        }
+
+        struct pollfd pfd = {
+            .fd = wl_display_get_fd(g_display),
+            .events = POLLIN,
+        };
+        int ret = poll(&pfd, 1, 100);
+
+        if (ret > 0) {
+            wl_display_read_events(g_display);
+        } else {
+            wl_display_cancel_read(g_display);
+        }
     }
+done:
 
     if (g_cursor_surface) wl_surface_destroy(g_cursor_surface);
     if (g_drag_surface) wl_surface_destroy(g_drag_surface);

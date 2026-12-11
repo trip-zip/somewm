@@ -121,11 +121,14 @@ runner.run_steps({
     function()
         if not cold_started then
             cold_started = true
+            -- A nested run exports SOMEWM_SOCKET. A second compositor that
+            -- inherits it waits about 5 s for the held path.
             local cmd = {
                 "env",
                 "HOME=" .. home_dir,
                 "XDG_RUNTIME_DIR=" .. runtime_dir,
                 "DBUS_SESSION_BUS_ADDRESS=",
+                "SOMEWM_SOCKET=",
                 "WLR_BACKENDS=headless",
                 "WLR_RENDERER=gles2",
                 "WLR_RENDERER_FORCE_SOFTWARE=1",
