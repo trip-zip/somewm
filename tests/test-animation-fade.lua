@@ -1,10 +1,11 @@
--- timeout: 30
+-- timeout: 45
 local runner = require('_runner')
 local async = require('_async')
 local awful = require('awful')
 local beautiful = require('beautiful')
 local ruled = require('ruled')
 local wibox = require('wibox')
+local GLib = require('lgi').GLib
 local capture = require('_widget_capture')
 local surface = require('gears.surface')
 local utils = require('_utils')
@@ -230,6 +231,173 @@ runner.run_async(function()
     assert(#client.get() == 0, 'client survived unmanage')
     os.remove(exit_report)
     away:delete()
+
+    -- Value-based opacity on a wibox, a client, and a widget (linear easing).
+    local function read_file(path)
+        local f = assert(io.open(path, 'r'))
+        local text = f:read('*a')
+        f:close()
+        return text
+    end
+    local function configure_sizes(path)
+        local result, last = {}, nil
+        for line in read_file(path):gmatch('[^\n]+') do
+            if line ~= last then result[#result + 1], last = line, line end
+        end
+        assert(#result > 0, 'empty configure history')
+        return table.concat(result, '\n')
+    end
+
+    -- Wibox with enter/exit opacity = 0.5 (linear, 1.5s).
+    bar.shadow = false
+    bar.animation = {duration = 1.5, easing = 'linear', enter = {opacity = 0.5}, exit = {opacity = 0.5}}
+    local t0 = GLib.get_monotonic_time()
+    bar.visible = true
+    assert(async.wait_for_condition(function()
+        local ok, a = pcall(alpha, 'WIBOX', 520, 20)
+        return ok and a > 0
+    end, 1, .01), 'wibox opacity = 0.5 entrance did not start\n' .. dump())
+    async.sleep(.35)
+    local elapsed = (GLib.get_monotonic_time() - t0) / 1e6
+    local a_before = alpha('WIBOX', 520, 20)
+    local expected_a = 0.5 * math.max(0, 1 - elapsed / 1.5)
+    assert(a_before > 0.1 and a_before <= 0.5,
+        string.format('wibox opacity = 0.5 alpha out of half range: got %.4f\n%s', a_before, dump()))
+    assert(math.abs(a_before - expected_a) < 0.15,
+        string.format('wibox opacity = 0.5 alpha %.4f disagrees with expected %.4f (t=%.3f)',
+            a_before, expected_a, elapsed))
+    intermediate('WIBOX', 520, 20, 1)
+    assert(async.wait_for_condition(function()
+        local ok, a = pcall(alpha, 'WIBOX', 520, 20)
+        return ok and a == 0
+    end, 2.5, .02), 'wibox opacity = 0.5 entrance did not settle')
+    exact(520, 20, 224)
+    assert(not dump():find('FADE_START', 1, true), 'settled wibox kept an overlay in the dump\n' .. dump())
+
+    t0 = GLib.get_monotonic_time()
+    bar.visible = false
+    assert(async.wait_for_condition(function()
+        local ok, a = pcall(alpha, '%-', 520, 20)
+        return ok and a > 0
+    end, 1, .01), 'wibox opacity = 0.5 exit did not start\n' .. dump())
+    async.sleep(.35)
+    elapsed = (GLib.get_monotonic_time() - t0) / 1e6
+    local exit_a = alpha('%-', 520, 20)
+    local expected_exit_a = 0.5 * math.min(1, elapsed / 1.5)
+    assert(exit_a > 0 and exit_a < 0.4,
+        string.format('wibox opacity = 0.5 exit alpha out of range: got %.4f\n%s', exit_a, dump()))
+    assert(math.abs(exit_a - expected_exit_a) < 0.15,
+        string.format('wibox opacity = 0.5 exit alpha %.4f disagrees with expected %.4f (t=%.3f)',
+            exit_a, expected_exit_a, elapsed))
+    assert(async.wait_for_condition(function()
+        return not dump():match('\n%s*%- ')
+    end, 2.5, .02), 'wibox opacity = 0.5 exit did not finish')
+    exact(520, 20, 32)
+
+    -- opacity = 1 is accepted and does nothing.
+    local function red(x, y)
+        return (capture.read(surface(s.content), x, y))
+    end
+    bar.animation = {duration = 1.5, easing = 'linear', enter = {opacity = 1}, exit = {opacity = 1}}
+    bar.visible = true
+    assert(async.wait_for_condition(function()
+        return red(520, 20) == 224
+    end, .5, .02), 'wibox opacity = 1 did not snap')
+    assert(not dump():find('FADE_START', 1, true), 'opacity = 1 emitted an overlay\n' .. dump())
+    bar.visible = false
+    assert(async.wait_for_condition(function()
+        return red(520, 20) == 32
+    end, .5, .02), 'wibox opacity = 1 exit did not snap')
+
+    -- Client with appear = { opacity = 0.5 } vs unanimated baseline.
+    beautiful.animation_tag_duration = nil
+    beautiful.animation_disappear_duration = nil
+    local function spawn_opacity_client(class, anim)
+        ruled.client.append_rule {
+            rule = {class = class},
+            properties = {animation = anim, floating = true, border_width = 0, shadow = false,
+                titlebars_enabled = false, x = 300, y = 100, width = 200, height = 100},
+        }
+        local paths = {os.tmpname(), os.tmpname(), os.tmpname()}
+        awful.spawn{binary, class, paths[1], '200', 'ffe0e0e0', '100', '200', '100', '0', '0', paths[2], paths[3]}
+        return assert(async.wait_for_client(class, 2)), paths
+    end
+    local function close_opacity_client(item, paths)
+        item.animation = false
+        item:kill()
+        assert(async.wait_for_no_clients(2))
+        for _, p in ipairs(paths) do os.remove(p) end
+        async.sleep(.05)
+    end
+    local base_c, base_paths = spawn_opacity_client('OPACITY_BASE', false)
+    async.sleep(.2)
+    local base_geo, base_sizes = base_c:geometry(), configure_sizes(base_paths[3])
+    close_opacity_client(base_c, base_paths)
+
+    local op_c, op_paths = spawn_opacity_client('OPACITY_VAL',
+        {duration = 1.5, easing = 'linear', appear = {opacity = 0.5}})
+    local c_t0 = GLib.get_monotonic_time()
+    async.sleep(.35)
+    local c_elapsed = (GLib.get_monotonic_time() - c_t0) / 1e6
+    local cg = op_c:geometry()
+    assert(cg.x == base_geo.x and cg.y == base_geo.y and cg.width == base_geo.width and cg.height == base_geo.height,
+        'opacity value changed client geometry')
+    local c_alpha = alpha('CLIENT', cg.x + 20, cg.y + 20)
+    local c_expected = 0.5 * math.max(0, 1 - c_elapsed / 1.5)
+    assert(c_alpha > 0.1 and c_alpha <= 0.5,
+        string.format('client opacity = 0.5 alpha out of half range: got %.4f\n%s', c_alpha, dump()))
+    assert(math.abs(c_alpha - c_expected) < 0.15,
+        string.format('client opacity = 0.5 alpha %.4f disagrees with expected %.4f', c_alpha, c_expected))
+    intermediate('CLIENT', cg.x + 20, cg.y + 20, 1)
+    assert(async.wait_for_condition(function()
+        local ok, a = pcall(alpha, 'CLIENT', cg.x + 20, cg.y + 20)
+        return ok and a == 0
+    end, 2.5, .02), 'client opacity = 0.5 entrance did not settle')
+    exact(cg.x + 20, cg.y + 20, 224)
+    assert(not dump():find('FADE_START', 1, true), 'settled client kept an overlay in the dump\n' .. dump())
+    assert(configure_sizes(op_paths[3]) == base_sizes,
+        'client opacity value changed configure log: ' .. read_file(op_paths[3]) .. ' vs ' .. base_sizes)
+    close_opacity_client(op_c, op_paths)
+
+    -- Widget with enter/exit opacity = 0.5 (linear, 1.2s).
+    local w_static = wibox.container.background(nil, '#202020')
+    w_static.forced_width, w_static.forced_height = 80, 60
+    local w_child = wibox.container.background(nil, '#e0e0e0')
+    w_child.forced_width, w_child.forced_height = 80, 60
+    w_child.animation = {duration = 1.2, easing = 'linear', enter = {opacity = 0.5}, exit = {opacity = 0.5}}
+    local w_host = wibox {screen = s, x = 500, y = 200, width = 160, height = 60,
+        visible = true, ontop = true, shadow = false, bg = '#202020',
+        widget = wibox.layout.fixed.horizontal(w_static, w_child)}
+    assert(async.wait_for_condition(function() return red(620, 230) == 224 end, 2, .02),
+        'widget did not settle')
+    local wt0 = GLib.get_monotonic_time()
+    w_child.visible = false
+    async.sleep(.4)
+    local welapsed = (GLib.get_monotonic_time() - wt0) / 1e6
+    local w_exit_px = red(620, 230)
+    local w_exit_exp = 32 + 192 * (1 - 0.5 * math.min(1, welapsed / 1.2))
+    assert(w_exit_px >= 124 and w_exit_px < 222,
+        string.format('widget opacity = 0.5 exit pixel out of range: got %d (expected ~%.1f)', w_exit_px, w_exit_exp))
+    assert(math.abs(w_exit_px - w_exit_exp) < 28,
+        string.format('widget opacity = 0.5 exit pixel %d disagrees with expected %.1f', w_exit_px, w_exit_exp))
+    assert(async.wait_for_condition(function()
+        return not dump():find('FADE_START', 1, true) and red(620, 230) == 32
+    end, 2, .02), 'widget opacity = 0.5 exit did not finish')
+    wt0 = GLib.get_monotonic_time()
+    w_child.visible = true
+    async.sleep(.3)
+    welapsed = (GLib.get_monotonic_time() - wt0) / 1e6
+    local w_enter_px = red(620, 230)
+    local w_enter_exp = 32 + 192 * (0.5 + 0.5 * math.min(1, welapsed / 1.2))
+    assert(w_enter_px >= 124 and w_enter_px < 222,
+        string.format('widget opacity = 0.5 enter pixel out of half range: got %d (expected ~%.1f)', w_enter_px, w_enter_exp))
+    assert(math.abs(w_enter_px - w_enter_exp) < 28,
+        string.format('widget opacity = 0.5 enter pixel %d disagrees with expected %.1f', w_enter_px, w_enter_exp))
+    assert(async.wait_for_condition(function()
+        return red(620, 230) == 224 and not dump():find('FADE_START', 1, true)
+    end, 2, .02), 'widget opacity = 0.5 enter did not settle or kept an overlay\n' .. dump())
+    w_host.visible = false
+
     wall:remove_screen(s)
     runner.done()
 end)

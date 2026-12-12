@@ -170,4 +170,61 @@ describe("somewm.animation_policy", function()
         assert.truthy(warnings[6]:find("animation.visible.tag_duration is ignored", 1, true))
         assert.truthy(warnings[7]:find("animation.visible.tag_exit is ignored", 1, true))
     end)
+
+    it("accepts effect value tables and refuses out-of-range, empty, or mixed forms", function()
+        -- Accepted forms across drawin, widget, client and theme
+        assert.is_true(policy.drawin {duration = 0.2, enter = {opacity = 0, scale = 0.95}, exit = {opacity = 0}})
+        assert.is_true(policy.drawin {duration = 0.25, enter = {"slide_left", opacity = 0}})
+        assert.is_true(policy.drawin {visible = {duration = 0.2, enter = {"scale_top", scale = 0.9}, exit = {offset = {x = -10, y = 20}}}})
+        assert.is_true(policy.drawin {duration = 0.2, enter = {opacity = 1}, exit = {scale = 1}})
+        assert.is_true(policy.drawin {duration = 0.2, enter = {offset = {x = 0, y = 0}}, exit = {offset = {y = 0}}})
+        assert.is_true(policy.widget {duration = 0.15, enter = {opacity = 0, offset = {y = 6}}})
+        assert.is_true(policy.client {appear = {opacity = 0, scale = 0.9}, duration = 0.2})
+        assert.is_true(policy.client {disappear = {"fade", opacity = 0.5}, tag = {"scale_top", scale = 0.9}})
+        assert.is_true(policy.client {duration = 0.2, enter = {opacity = 0, scale = 0.95}, exit = {offset = {x = 12}}})
+        assert.is_true(policy.client {appear = {duration = 0.2, enter = {opacity = 0.5}, exit = {offset = {y = 8}}}})
+        assert.is_true(policy.transition_field("enter", {opacity = 0, scale = 0.95}, true))
+        assert.is_true(policy.transition_field("exit", {"slide_left", opacity = 0}, true))
+
+        -- Preserves exact table structure including nested offset without aliasing
+        local input = {duration = 0.15, enter = {opacity = 0, offset = {y = 6}}}
+        local stored, foreign = policy.prepare({}, input, "widget")
+        assert.is_false(foreign)
+        assert.same(input, stored)
+        assert.are_not.equal(input.enter.offset, stored.enter.offset)
+
+        -- Refusals: out-of-range scale and opacity
+        refused("drawin", {duration = 0.2, enter = {scale = 1.5}}, "enter")
+        refused("drawin", {duration = 0.2, enter = {scale = -0.1}}, "enter")
+        refused("drawin", {duration = 0.2, enter = {scale = 0 / 0}}, "enter")
+        refused("drawin", {duration = 0.2, enter = {opacity = -1}}, "enter")
+        refused("drawin", {duration = 0.2, enter = {opacity = 1.5}}, "enter")
+        refused("drawin", {duration = 0.2, enter = {opacity = 0 / 0}}, "enter")
+        refused("client", {appear = {scale = 1.5}}, "appear")
+        refused("widget", {duration = 0.2, exit = {opacity = -1}}, "exit")
+
+        -- Refusals: bad offset
+        refused("drawin", {duration = 0.2, enter = {offset = 6}}, "enter")
+        refused("drawin", {duration = 0.2, enter = {offset = {}}}, "enter")
+        refused("drawin", {duration = 0.2, enter = {offset = {z = 6}}}, "enter")
+        refused("drawin", {duration = 0.2, enter = {offset = {x = math.huge}}}, "enter")
+        refused("drawin", {duration = 0.2, enter = {offset = {y = 0 / 0}}}, "enter")
+        refused("drawin", {duration = 0.2, enter = {offset = setmetatable({y = 6}, {})}}, "enter")
+
+        -- Refusals: empty effect tables
+        refused("drawin", {duration = 0.2, enter = {}}, "enter")
+        refused("drawin", {duration = 0.2, exit = {}}, "exit")
+        refused("widget", {duration = 0.2, enter = {}}, "enter")
+        refused("client", {appear = {}}, "appear")
+        refused("client", {disappear = {}}, "disappear")
+        refused("client", {tag = {}}, "tag")
+
+        -- Refusals: trigger settings mixed with effect keys under appear/disappear/tag
+        refused("client", {appear = {opacity = 0, duration = 0.2}}, "appear")
+        refused("client", {appear = {"fade", duration = 0.2}}, "appear")
+        refused("client", {disappear = {scale = 0.9, delay = 0.1}}, "disappear")
+        refused("client", {tag = {offset = {y = 6}, easing = "linear"}}, "tag")
+        refused("client", {appear = {opacity = 0, enter = "fade"}}, "appear")
+        refused("client", {appear = {duration = 0.2, enter = {scale = 1.5}}}, "appear.enter")
+    end)
 end)

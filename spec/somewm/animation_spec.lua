@@ -552,4 +552,58 @@ describe("somewm.animation", function()
         assert.equals(false, animation.panel_word(bar).properties)
     end)
 
+    it("passes effect value tables through word builders, theme keys and entrance cache", function()
+        -- Client appear/disappear/tag effect value tables
+        local c = {animation = {appear = {opacity = 0, scale = 0.9}, duration = 0.2}}
+        local cw = animation.word(c, "appear")
+        assert.equals(0.2, cw.duration)
+        assert.same({opacity = 0, scale = 0.9}, cw.enter)
+
+        local c2 = {animation = {disappear = {"fade", opacity = 0.5}, tag = {offset = {y = 12}}, duration = 0.3}}
+        local cw2 = animation.word(c2, "tag")
+        assert.same({offset = {y = 12}}, cw2.enter)
+        assert.same({offset = {y = 12}}, cw2.tag_exit)
+        assert.same({"fade", opacity = 0.5}, cw2.exit)
+
+        -- Deep caching for nested offset tables across copied policy reads
+        local c3 = {animation = {appear = {opacity = 0, offset = {y = 6}}, duration = 0.2}}
+        local first = animation.word(c3, "appear").enter
+        c3.animation = {appear = {opacity = 0, offset = {y = 6}}, duration = 0.2}
+        assert.equals(first, animation.word(c3, "appear").enter)
+        c3.animation.appear.offset.y = 20
+        assert.same({opacity = 0, offset = {y = 6}}, first)
+        assert.same({opacity = 0, offset = {y = 20}}, animation.word(c3, "appear").enter)
+
+        -- Panel and theme keys
+        theme.animation_panel_duration = 0.2
+        theme.animation_panel_enter = {opacity = 0, scale = 0.95}
+        theme.animation_panel_exit = {opacity = 0}
+        local pw = animation.panel_word({})
+        assert.equals(0.2, pw.duration)
+        assert.same({opacity = 0, scale = 0.95}, pw.enter)
+        assert.same({opacity = 0}, pw.exit)
+
+        theme.animation_appear = {opacity = 0, scale = 0.9}
+        theme.animation_disappear = {offset = {y = 10}}
+        theme.animation_tag = {"slide_left", opacity = 0}
+        theme.animation_duration = 0.25
+        local tw = animation.word({}, "appear")
+        assert.same({opacity = 0, scale = 0.9}, tw.enter)
+        assert.same({offset = {y = 10}}, tw.exit)
+        assert.same({"slide_left", opacity = 0}, tw.tag_exit)
+
+        -- Widget word builder
+        local w = {}
+        local ww = animation.widget_word(w, {box = "box"}, {
+            item = {}, field = {duration = 0.15, enter = {opacity = 0, offset = {y = 6}}},
+        })
+        assert.equals(0.15, ww.duration)
+        assert.same({opacity = 0, offset = {y = 6}}, ww.enter)
+
+        -- has_effect with value tables
+        assert.is_true(animation.has_effect({"grow", opacity = 0}, "grow"))
+        assert.is_false(animation.has_effect({opacity = 0, scale = 0.9}, "grow"))
+        assert.is_false(animation.has_effect({"none", opacity = 0}, "grow"))
+    end)
+
 end)

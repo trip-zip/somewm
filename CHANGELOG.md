@@ -10,6 +10,7 @@ All notable changes to somewm will be documented in this file.
 - Clients, wiboxes, widgets and `ui.box` emit `animation::start` and `animation::end` around each change they animate, also when reduced motion makes the change instant.
 - Widgets animate `position`, `fg` and `opacity`, and take `enter` and `exit` effects.
 - `.animation = {duration = 0.2, enter = "fade", exit = "fade"}` works on clients, wiboxes, widgets and `ui.box`. `properties` accepts `"geometry"` for `"box"` on all four and `"bg"` for `"background"` on clients and wiboxes.
+- `enter`, `exit`, `appear`, `disappear`, `tag` and their theme keys accept value tables with `opacity` (0 to 1), `scale` (0 to 1, optionally combined with a scale anchor word) and `offset = {x, y}` in pixels, alone or alongside effect words. Widgets accept `opacity` and `offset`.
 - `beautiful.animation_panel_*` and `beautiful.animation_widget_*` set the animation defaults for wiboxes and for widgets.
 - `somewm.animation.reduced_motion` follows the desktop's reduced-motion setting. Assign `true` or `false` to override it.
 - `client.content_background_color` sets the color behind rounded content independently of the border color.
@@ -24,6 +25,7 @@ All notable changes to somewm will be documented in this file.
 
 ### Changed
 
+- While a tiled client animates, `c:geometry()` returns the box its layout gave it, and `property::geometry` fires once per layout change instead of once per frame.
 - somewm links an installed wlroots 0.20.2 or newer instead of always building its own. When none is installed, or a library wlroots needs is too old, the build downloads and builds them as before.
 - `make install` puts the systemd user unit under the install prefix. With the default prefix it moves to `/usr/local/lib/systemd/user/`. Delete the old `/usr/lib/systemd/user/somewm.service` and `somewm-shutdown.target` by hand.
 - Rounded titlebars inset their widgets away from the corners. Set `corner_padding = false` in `awful.titlebar` to retain edge placement, or a number to choose the inset.

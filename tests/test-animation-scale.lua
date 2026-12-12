@@ -490,6 +490,140 @@ runner.run_async(function()
     pixel(shot(), 500, 300, 32)
     beautiful.animation_appear_duration = 1
     finish(c, paths)
+
+    -- Value-based scale on a wibox (center default and anchored) and a client (linear easing).
+    popup.animation = {duration = 1.5, easing = 'linear', enter = {scale = 0.6}}
+    local t0 = GLib.get_monotonic_time()
+    popup.visible = true
+    assert(async.wait_for_condition(function()
+        local f = frame('WIBOX')
+        return f and f.scale < 1
+    end, 1, .01), 'wibox scale = 0.6 entrance did not start\n' .. dump())
+    async.sleep(.35)
+    local elapsed = (GLib.get_monotonic_time() - t0) / 1e6
+    local mid_s = assert(frame('WIBOX'), dump())
+    local exp_s = 0.6 + 0.4 * math.min(1, elapsed / 1.5)
+    assert(mid_s.anchor == 'center' and mid_s.fade == 1 and same_box(mid_s, final), dump())
+    assert(mid_s.scale >= 0.6 and mid_s.scale < 1 and math.abs(mid_s.scale - exp_s) < 0.15,
+        string.format('wibox scale = 0.6 got %.4f expected ~%.4f\n%s', mid_s.scale, exp_s, dump()))
+    assert(async.wait_for_condition(function()
+        local f = frame('WIBOX')
+        return f and f.scale == 1
+    end, 2.5, .02), 'wibox scale = 0.6 did not settle')
+    assert(not dump():find('FADE_START', 1, true), 'settled scaled wibox kept an overlay\n' .. dump())
+    exact_picture(shot(), final)
+    popup.animation = false
+    popup.visible = false
+    async.sleep(.05)
+
+    -- Anchored scale_top with scale = 0.6 on enter and exit.
+    popup.animation = {duration = 1.5, easing = 'linear',
+        enter = {'scale_top', scale = 0.6}, exit = {'scale_top', scale = 0.6}}
+    t0 = GLib.get_monotonic_time()
+    popup.visible = true
+    async.sleep(.35)
+    elapsed = (GLib.get_monotonic_time() - t0) / 1e6
+    mid_s = assert(frame('WIBOX'), dump())
+    exp_s = 0.6 + 0.4 * math.min(1, elapsed / 1.5)
+    assert(mid_s.anchor == 'top' and mid_s.presented.y == final.y, dump())
+    assert(mid_s.scale >= 0.6 and mid_s.scale < 1 and math.abs(mid_s.scale - exp_s) < 0.15,
+        string.format('wibox scale_top 0.6 got %.4f expected ~%.4f\n%s', mid_s.scale, exp_s, dump()))
+    assert(async.wait_for_condition(function()
+        local f = frame('WIBOX')
+        return f and f.scale == 1
+    end, 2.5, .02), 'wibox scale_top 0.6 did not settle')
+    t0 = GLib.get_monotonic_time()
+    popup.visible = false
+    async.sleep(.35)
+    elapsed = (GLib.get_monotonic_time() - t0) / 1e6
+    local exit_s = assert(frame('%-'), dump())
+    local exp_exit = 1 - 0.4 * math.min(1, elapsed / 1.5)
+    assert(exit_s.anchor == 'top' and exit_s.presented.y == final.y, dump())
+    assert(exit_s.scale >= 0.6 and exit_s.scale < 1 and math.abs(exit_s.scale - exp_exit) < 0.15,
+        string.format('wibox scale_top 0.6 exit got %.4f expected ~%.4f\n%s', exit_s.scale, exp_exit, dump()))
+    assert(async.wait_for_condition(function() return not frame('%-') end, 2.5, .02),
+        'wibox scale_top 0.6 exit did not finish')
+
+    -- scale = 1 does nothing, and grow + scale warns and keeps grow.
+    popup.animation = {duration = 1.5, easing = 'linear', enter = {scale = 1}}
+    popup.visible = true
+    next_frame()
+    assert(frame('WIBOX').scale == 1 and not dump():find('FADE_START', 1, true),
+        'scale = 1 did not snap\n' .. dump())
+    popup.animation = false
+    popup.visible = false
+    async.sleep(.05)
+
+    local conflict_count = warnings()
+    popup.animation = {duration = 1.5, easing = 'linear', enter = {'grow', scale = 0.6}}
+    popup.visible = true
+    async.sleep(.35)
+    local grow_mid = assert(frame('WIBOX'), dump())
+    assert(grow_mid.scale == 1 and grow_mid.w > 0 and grow_mid.w < final.w,
+        'grow + scale key did not keep grow\n' .. dump())
+    assert(warnings() == conflict_count + 1, 'grow + scale key did not warn once')
+    popup.animation = false
+    popup.visible = false
+    async.sleep(.05)
+
+    -- Client with scale_right + scale = 0.6, and center scale = 0.6.
+    beautiful.animation_appear_duration = nil
+    local function spawn_val(class, anim)
+        ruled.client.append_rule {rule = {class = class}, properties = {
+            floating = true, x = 400, y = 250, width = 200, height = 100,
+            titlebars_enabled = false, border_width = 1, border_color = '#ff00ff', shadow = false,
+            animation = anim}}
+        local p = {os.tmpname(), os.tmpname(), os.tmpname()}
+        awful.spawn{binary, class, p[1], '200', 'ffe0e0e0', '100', '200', '100', '0', '0', p[2], p[3]}
+        return assert(async.wait_for_client(class, 2)), p
+    end
+    c, paths = spawn_val('SCALE_VAL_RIGHT', {duration = 1.5, easing = 'linear', appear = {'scale_right', scale = 0.6}})
+    t0 = GLib.get_monotonic_time()
+    async.sleep(.35)
+    elapsed = (GLib.get_monotonic_time() - t0) / 1e6
+    mid_s = assert(frame('CLIENT', 'SCALE_VAL_RIGHT'), dump())
+    exp_s = 0.6 + 0.4 * math.min(1, elapsed / 1.5)
+    assert(mid_s.anchor == 'right' and mid_s.presented.x + mid_s.presented.w == mid_s.x + mid_s.w, dump())
+    assert(mid_s.scale >= 0.6 and mid_s.scale < 1 and math.abs(mid_s.scale - exp_s) < 0.15,
+        string.format('client scale_right 0.6 got %.4f expected ~%.4f\n%s', mid_s.scale, exp_s, dump()))
+    local cg = c:geometry()
+    assert(cg.width == geometry.width and cg.height == geometry.height, 'scale value changed client geometry')
+    assert(async.wait_for_condition(function()
+        local f = frame('CLIENT', 'SCALE_VAL_RIGHT')
+        return f and f.scale == 1
+    end, 2.5, .02), 'client scale_right 0.6 did not settle')
+    assert(not dump():find('FADE_START', 1, true), 'settled scaled client kept an overlay\n' .. dump())
+    assert(sizes(paths[3]) == expected, 'client scale value changed configure sizes')
+    finish(c, paths)
+
+    c, paths = spawn_val('SCALE_VAL_CENTER', {duration = 1.5, easing = 'linear', appear = {scale = 0.6}})
+    async.sleep(.35)
+    mid_s = assert(frame('CLIENT', 'SCALE_VAL_CENTER'), dump())
+    assert(mid_s.anchor == 'center' and mid_s.scale >= 0.6 and mid_s.scale < 1, dump())
+    finish(c, paths)
+
+    -- Widget drops scale key with a warning and leaves immediately.
+    local function scale_warnings()
+        local n = 0
+        for line in read(assert(os.getenv('SOMEWM_TEST_LOG'))):gmatch('[^\n]+') do
+            if line:find('names a scale word', 1, true) then n = n + 1 end
+        end
+        return n
+    end
+    local w_warn_before = scale_warnings()
+    local w_scaled = wibox.container.background(nil, '#0000ff')
+    w_scaled.forced_width, w_scaled.forced_height = 60, 40
+    w_scaled.animation = {duration = 1.5, enter = {scale = 0.6}, exit = {scale = 0.6}}
+    local w_bar = wibox {screen = s, x = 500, y = 400, width = 120, height = 40,
+        visible = true, ontop = true, shadow = false, bg = '#202020',
+        widget = wibox.layout.fixed.horizontal(w_scaled)}
+    next_frame()
+    assert(scale_warnings() > w_warn_before, 'widget scale key did not warn')
+    w_scaled.visible = false
+    next_frame()
+    assert(capture.read(surface(s.content), 530, 420) == 32, 'widget with scale key exit stayed drawn')
+    w_bar.visible = false
+
     wall:remove_screen(s)
     io.stderr:write('[PASS] scale boxes, pixels, anchors, input, glyphs, composition, interruption, snap and configure sizes\n')
     runner.done()

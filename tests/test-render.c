@@ -2403,6 +2403,26 @@ static void test_draw_rect_and_shadow_pixels(void) {
     fixture_finish(&f, &no_hooks);
 }
 
+static void test_carrier_decode_two_amounts(void) {
+	/* Settled overlay is all zero and decodes to identity. */
+	struct render_presentation rest = render_carrier_decode((Clay_Color){0, 0, 0, 0});
+	CHECK(fabsf(rest.scale - 1.0f) < 1e-6f);
+	CHECK(fabsf(rest.fade - 1.0f) < 1e-6f);
+	CHECK_EQ(rest.anchor, 0);
+
+	/* Independent scale (0.95 -> r=0.05) and fade (0 -> g=1.0), center anchor (1). */
+	struct render_presentation both = render_carrier_decode((Clay_Color){0.05f, 1.0f, 1.0f, 1.0f});
+	CHECK(fabsf(both.scale - 0.95f) < 1e-6f);
+	CHECK(fabsf(both.fade - 0.0f) < 1e-6f);
+	CHECK_EQ(both.anchor, 1);
+
+	/* Reverse asymmetry: scale (0.2 -> r=0.8) larger delta than fade (0.7 -> g=0.3), right anchor (5). */
+	struct render_presentation rev = render_carrier_decode((Clay_Color){0.8f, 0.3f, 4.0f, 0.8f});
+	CHECK(fabsf(rev.scale - 0.2f) < 1e-6f);
+	CHECK(fabsf(rev.fade - 0.7f) < 1e-6f);
+	CHECK_EQ(rev.anchor, 5);
+}
+
 int main(void) {
     if (!init_context()) return 77;
     test_painter = paint_create();
@@ -2457,6 +2477,7 @@ int main(void) {
 		{ "text under a radius scope rasters once", test_text_under_radius_scope_rasters_once },
 		{ "the edge rule in the hit test", test_edge_rule_hit },
 		{ "clip source matches the buffer grid", test_clip_source_matches_the_buffer_grid },
+		{ "carrier decode holds two amounts", test_carrier_decode_two_amounts },
 	};
 
 	for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {

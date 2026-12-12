@@ -132,12 +132,63 @@ runner.run_async(function()
     other.maximized = true
     async.sleep(.02)
     exact(other, target)
+
+    -- Plain tiled layout animation: c:geometry() holds the layout's target box
+    -- and property::geometry fires once while the drawn frame eases to it.
+    s:disconnect_signal('arrange', arranged)
+    other.maximized = false
+    c.border_width, other.border_width = 0, 0
+    t.gap = 0
+    t.master_width_factor = .5
+    c.animation = false
+    other.animation = false
+    async.sleep(.1)
+    -- Ensure c is the master on the left half (0..640).
+    if box(c)[1] ~= wa.x then c:swap(other) end
+    async.sleep(.1)
+    local start_w = math.floor(wa.width * .5)
+    local end_w = math.floor(wa.width * .8)
+    exact(c, {wa.x, wa.y, start_w, wa.height})
+    c.animation = {layout = {duration = 3, easing = 'linear'}}
+    other.animation = {layout = {duration = 3, easing = 'linear'}}
+    async.sleep(.1)
+    local geo_signals = 0
+    local function on_geo() geo_signals = geo_signals + 1 end
+    c:connect_signal('property::geometry', on_geo)
+    t.master_width_factor = .8
+    async.sleep(.8)
+    local mid_box = box(c)
+    assert(mid_box[3] > start_w and mid_box[3] < end_w,
+        string.format('master frame did not animate between %d and %d: got %d\n%s',
+            start_w, end_w, mid_box[3], dump()))
+    local mid_geo = c:geometry()
+    assert(mid_geo.x == wa.x and mid_geo.y == wa.y
+        and mid_geo.width == end_w and mid_geo.height == wa.height,
+        string.format('mid-animation c:geometry() %d,%d %dx%d expected end box %d,%d %dx%d',
+            mid_geo.x, mid_geo.y, mid_geo.width, mid_geo.height, wa.x, wa.y, end_w, wa.height))
+    assert(geo_signals == 1,
+        string.format('property::geometry fired %d times during layout animation, want 1', geo_signals))
+    assert(async.wait_for_condition(function()
+        local b = box(c)
+        return b[3] == end_w
+    end, 3.5, .02), 'master layout animation did not settle')
+    local settled_box = box(c)
+    local settled_geo = c:geometry()
+    assert(settled_box[1] == settled_geo.x and settled_box[2] == settled_geo.y
+        and settled_box[3] == settled_geo.width and settled_box[4] == settled_geo.height,
+        string.format('settled dump box %s disagrees with c:geometry() %d,%d %dx%d',
+            table.concat(settled_box, ','), settled_geo.x, settled_geo.y, settled_geo.width, settled_geo.height))
+    assert(geo_signals == 1,
+        string.format('property::geometry fired %d times by settle, want 1', geo_signals))
+    c:disconnect_signal('property::geometry', on_geo)
+    c.animation = nil
+    other.animation = nil
+
     async.sleep(.3)
     local idle = assert(dump():match('output %S+ scale [^\n]* frames (%d+)'))
     async.sleep(.5)
     assert(dump():match('output %S+ scale [^\n]* frames (%d+)') == idle,
         'the band kept framing while idle')
-    s:disconnect_signal('arrange', arranged)
     c:kill()
     other:kill()
     for _, report in ipairs(reports) do os.remove(report) end

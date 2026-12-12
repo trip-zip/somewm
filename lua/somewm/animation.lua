@@ -184,16 +184,21 @@ local seen = setmetatable({}, {__mode = "k"})
 
 --- The entrance every client maps with: `grow`, `scale`, `scale_top`,
 -- `scale_bottom`, `scale_left`, `scale_right`, `slide_left`, `slide_right`,
--- `slide_up`, `slide_down` or `fade`. A list combines effects simultaneously,
--- with at most one slide, one size effect (`grow` or a scale word) and `fade`.
+-- `slide_up`, `slide_down`, `fade` or `none`. A table can combine words in the
+-- array part with value keys in the hash part: `opacity` (0 to 1), `scale` (0
+-- to 1, anchored at center unless paired with a scale word) and
+-- `offset = {x, y}` in pixels. At most one slide or offset, one size effect
+-- (`grow` or scale) and one fade apply, with words taking priority over keys.
 -- @beautiful beautiful.animation_appear
 -- @tparam[opt=nil] string|table animation_appear
 
---- The exit every client closes with, same words as `animation_appear`.
+--- The exit every client closes with, accepting the same words and value
+-- tables (`opacity`, `scale`, `offset`) as `animation_appear`.
 -- @beautiful beautiful.animation_disappear
 -- @tparam[opt=nil] string|table animation_disappear
 
---- The entrance and exit on a tag switch, same words as `animation_appear`.
+--- The entrance and exit on a tag switch, accepting the same words and value
+-- tables (`opacity`, `scale`, `offset`) as `animation_appear`.
 -- Defaults to `grow`; `c.animation.tag` can override it.
 -- @beautiful beautiful.animation_tag
 -- @tparam[opt="grow"] string|table animation_tag
@@ -223,7 +228,9 @@ local seen = setmetatable({}, {__mode = "k"})
 -- @tparam[opt=0] number animation_stagger
 
 --- Default animation settings for panels (wiboxes, drawins, popups).
--- `animation_panel` sets both enter and exit when their specific keys are unset.
+-- `animation_panel` sets both enter and exit when `animation_panel_enter` and
+-- `animation_panel_exit` are unset. All three accept the same effect words and
+-- value tables (`opacity`, `scale`, `offset`) as `animation_appear`.
 -- @beautiful beautiful.animation_panel
 -- @tparam[opt=nil] string|table animation_panel
 -- @beautiful beautiful.animation_panel_duration
@@ -293,8 +300,8 @@ local function resolve(field, trigger, kind, name, accept, off)
     local value
     if type(field) == "table" then
         local sub = trigger and field[trigger]
-        -- A list is an entrance, not a table of settings.
-        if type(sub) == "table" and sub[1] == nil then value = sub[name] end
+        -- An effect table is an entrance or exit, not a table of settings.
+        if type(sub) == "table" and not animation_policy.is_effect_table(sub) then value = sub[name] end
         if not accept(value) then value = field[name] end
     end
     if not accept(value) then value = off end
@@ -364,7 +371,7 @@ local function entrance_value(field, name, direction)
     local value
     if type(field) == "table" then
         local direct = field[name]
-        if direct == false or type(direct) == "string" or (type(direct) == "table" and direct[1] ~= nil) then
+        if direct == false or type(direct) == "string" or animation_policy.is_effect_table(direct) then
             value = direct
         elseif type(direct) == "table" then
             value = (name == "disappear" and direct.exit)
@@ -384,6 +391,18 @@ local function entrance_value(field, name, direction)
     return (type(value) == "string" or type(value) == "table") and value or name == "tag" and "grow" or nil
 end
 
+local function same_value(a, b)
+    if a == b then return true end
+    if type(a) ~= "table" or type(b) ~= "table" then return false end
+    for key, v in pairs(a) do
+        if not same_value(v, b[key]) then return false end
+    end
+    for key in pairs(b) do
+        if a[key] == nil then return false end
+    end
+    return true
+end
+
 -- field is the object's policy, read once by the caller.
 local function entrance(object, field, name, direction)
     local value = entrance_value(field, name, direction)
@@ -392,12 +411,8 @@ local function entrance(object, field, name, direction)
     entrances[object] = cached
     local key_name = direction and (name .. ":" .. direction) or name
     local previous = cached[key_name]
-    local same = previous ~= nil
-    for key, word in pairs(value) do same = same and previous[key] == word end
-    for key, word in pairs(previous or {}) do same = same and value[key] == word end
-    if not same then
-        previous = {}
-        for key, word in pairs(value) do previous[key] = word end
+    if not same_value(previous, value) then
+        previous = animation_policy.copy(value)
         cached[key_name] = previous
     end
     return previous

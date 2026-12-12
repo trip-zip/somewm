@@ -8,6 +8,7 @@ local wibox = require('wibox')
 local animation = require('somewm.animation')
 local capture = require('_widget_capture')
 local surface = require('gears.surface')
+local GLib = require('lgi').GLib
 local utils = require('_utils')
 local binary = assert(utils.binary_or_skip('./build-test/test-transient-client'))
 local s = screen[1]
@@ -32,7 +33,9 @@ local function box(role, class)
             local x, y, w, h = line:match('box (%-?%d+),(%-?%d+) (%d+)x(%d+)')
             if x then
                 return {x = tonumber(x), y = tonumber(y), w = tonumber(w), h = tonumber(h),
-                    alpha = tonumber(line:match('fade_alpha ([%d.]+)')) or 0}
+                    alpha = tonumber(line:match('fade_alpha ([%d.]+)')) or 0,
+                    scale = tonumber(line:match('scale ([%d.]+)')) or 1,
+                    anchor = line:match('anchor (%w+)')}
             end
         end
     end
@@ -362,6 +365,120 @@ runner.run_async(function()
                 'composed ' .. slide .. ' + ' .. effect .. ' exit remained: ' .. dump())
         end
     end
+
+    -- Combined opacity and scale with different amounts on wibox, theme, and client.
+    popup.animation = {duration = 1.5, easing = 'linear',
+        enter = {opacity = 0, scale = 0.85}, exit = {opacity = 0.5, scale = 0.8}}
+    local t0 = GLib.get_monotonic_time()
+    popup.visible = true
+    async.sleep(.35)
+    local elapsed = (GLib.get_monotonic_time() - t0) / 1e6
+    mid = assert(box('POPUP'), dump())
+    local exp_alpha = math.max(0, 1 - elapsed / 1.5)
+    local exp_scale = 0.85 + 0.15 * math.min(1, elapsed / 1.5)
+    assert(mid.anchor == 'center', dump())
+    assert(mid.scale >= 0.85 and mid.scale < 1 and math.abs(mid.scale - exp_scale) < 0.08,
+        string.format('combined enter scale %.4f expected ~%.4f (alpha=%.4f)\n%s',
+            mid.scale, exp_scale, mid.alpha, dump()))
+    assert(mid.alpha > 0.45 and mid.alpha < 1 and math.abs(mid.alpha - exp_alpha) < 0.15,
+        string.format('combined enter alpha %.4f expected ~%.4f\n%s', mid.alpha, exp_alpha, dump()))
+    local px_mid = capture.read(surface(s.content), 100, 50)
+    local exp_px = 32 + 192 * (1 - mid.alpha)
+    assert(math.abs(px_mid - exp_px) < 15,
+        string.format('combined enter pixel %d disagrees with fade alpha %.4f (expected ~%.1f)',
+            px_mid, mid.alpha, exp_px))
+    assert(async.wait_for_condition(function()
+        local b = box('POPUP')
+        return b and b.scale == 1 and b.alpha == 0
+    end, 2.5, .02), 'combined enter did not settle')
+    assert(not dump():find('FADE_START', 1, true), 'settled combined wibox kept an overlay\n' .. dump())
+    exact(100, 50, 224)
+
+    t0 = GLib.get_monotonic_time()
+    popup.visible = false
+    async.sleep(.4)
+    elapsed = (GLib.get_monotonic_time() - t0) / 1e6
+    mid = assert(box('%-'), dump())
+    exp_alpha = 0.5 * math.min(1, elapsed / 1.5)
+    exp_scale = 1 - 0.2 * math.min(1, elapsed / 1.5)
+    assert(mid.scale >= 0.8 and mid.scale < 1 and math.abs(mid.scale - exp_scale) < 0.08,
+        string.format('combined exit scale %.4f expected ~%.4f\n%s', mid.scale, exp_scale, dump()))
+    assert(mid.alpha > 0 and mid.alpha <= 0.5 and math.abs(mid.alpha - exp_alpha) < 0.12,
+        string.format('combined exit alpha %.4f expected ~%.4f\n%s', mid.alpha, exp_alpha, dump()))
+    assert(async.wait_for_condition(function() return not box('%-') end, 2.5, .02),
+        'combined exit did not finish')
+
+    -- Reverse asymmetry: larger scale delta than fade delta (opacity = 0.7, scale = 0.2).
+    popup.animation = {duration = 1.5, easing = 'linear', enter = {opacity = 0.7, scale = 0.2}}
+    t0 = GLib.get_monotonic_time()
+    popup.visible = true
+    async.sleep(.35)
+    elapsed = (GLib.get_monotonic_time() - t0) / 1e6
+    mid = assert(box('POPUP'), dump())
+    exp_alpha = 0.3 * math.max(0, 1 - elapsed / 1.5)
+    exp_scale = 0.2 + 0.8 * math.min(1, elapsed / 1.5)
+    assert(mid.alpha > 0 and mid.alpha <= 0.3 and math.abs(mid.alpha - exp_alpha) < 0.1,
+        string.format('reverse combined alpha %.4f expected ~%.4f\n%s', mid.alpha, exp_alpha, dump()))
+    assert(mid.scale >= 0.2 and mid.scale < 0.7 and math.abs(mid.scale - exp_scale) < 0.15,
+        string.format('reverse combined scale %.4f expected ~%.4f\n%s', mid.scale, exp_scale, dump()))
+    px_mid = capture.read(surface(s.content), 100, 50)
+    exp_px = 32 + 192 * (1 - mid.alpha)
+    assert(math.abs(px_mid - exp_px) < 15,
+        string.format('reverse combined pixel %d disagrees with fade alpha %.4f (expected ~%.1f)',
+            px_mid, mid.alpha, exp_px))
+    popup.animation = false
+    popup.visible = false
+    async.sleep(.05)
+
+    -- Theme key animation_panel_enter with different opacity and scale amounts.
+    beautiful.animation_panel_duration = 1.5
+    beautiful.animation_panel_easing = 'linear'
+    beautiful.animation_panel_enter = {opacity = 0, scale = 0.9}
+    local themed = wibox {screen = s, x = 400, y = 200, width = 120, height = 60,
+        visible = false, shadow = false, bg = '#00000000',
+        widget = capture.leaf_widget(120, 60, '#e0e0e0')}
+    themed.visible = true
+    async.sleep(.35)
+    mid = assert(box('WIBOX'), dump())
+    assert(mid.scale >= 0.9 and mid.scale < 1 and mid.alpha > 0.45 and mid.alpha < 1,
+        string.format('themed panel_enter scale=%.4f alpha=%.4f\n%s', mid.scale, mid.alpha, dump()))
+    themed.animation = false
+    themed.visible = false
+    beautiful.animation_panel_duration = nil
+    beautiful.animation_panel_easing = nil
+    beautiful.animation_panel_enter = nil
+    async.sleep(.05)
+
+    -- Client with appear = { opacity = 0, scale = 0.9 } (linear, 1.5s).
+    beautiful.animation_appear_duration = nil
+    beautiful.animation_disappear_duration = nil
+    beautiful.animation_tag_duration = nil
+    ruled.client.append_rule {
+        rule = {class = 'COMPOSE_TWO_AMOUNTS'},
+        properties = {animation = {duration = 1.5, easing = 'linear', appear = {opacity = 0, scale = 0.9}},
+            floating = true, border_width = 6, border_color = '#e0e0e0', shadow = false,
+            titlebars_enabled = false, x = 300, y = 200, width = 200, height = 100},
+    }
+    local two_paths = {os.tmpname(), os.tmpname(), os.tmpname()}
+    awful.spawn{binary, 'COMPOSE_TWO_AMOUNTS', two_paths[1], '200', 'ff202020', '100', '200', '100', '0', '0', two_paths[2], two_paths[3]}
+    local c2 = assert(async.wait_for_client('COMPOSE_TWO_AMOUNTS', 2))
+    t0 = GLib.get_monotonic_time()
+    async.sleep(.35)
+    elapsed = (GLib.get_monotonic_time() - t0) / 1e6
+    mid = assert(box('CLIENT', 'COMPOSE_TWO_AMOUNTS'), dump())
+    exp_alpha = math.max(0, 1 - elapsed / 1.5)
+    exp_scale = 0.9 + 0.1 * math.min(1, elapsed / 1.5)
+    assert(mid.scale >= 0.9 and mid.scale < 1 and math.abs(mid.scale - exp_scale) < 0.06,
+        string.format('client combined scale %.4f expected ~%.4f\n%s', mid.scale, exp_scale, dump()))
+    assert(mid.alpha > 0.45 and mid.alpha < 1 and math.abs(mid.alpha - exp_alpha) < 0.15,
+        string.format('client combined alpha %.4f expected ~%.4f\n%s', mid.alpha, exp_alpha, dump()))
+    assert(async.wait_for_condition(function()
+        local b = box('CLIENT', 'COMPOSE_TWO_AMOUNTS')
+        return b and b.scale == 1 and b.alpha == 0
+    end, 2.5, .02), 'client combined enter did not settle')
+    assert(not dump():find('FADE_START', 1, true), 'settled combined client kept an overlay\n' .. dump())
+    finish(c2, two_paths)
+
     wall:remove_screen(s)
     io.stderr:write('[PASS] composed boxes, pixels, interruption, retarget, configure sizes, disabling and conflicts\n')
     runner.done()

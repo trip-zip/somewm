@@ -71,8 +71,57 @@ local function nonneg(v)
     return type(v) == "number" and v >= 0 and v == v and v ~= math.huge
 end
 
+local function finite(v)
+    return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge
+end
+
+local function unit(v)
+    return type(v) == "number" and v >= 0 and v <= 1 and v == v
+end
+
+local function valid_offset(v)
+    if not plain(v) or next(v) == nil then return false end
+    for k, n in pairs(v) do
+        if (k ~= "x" and k ~= "y") or not finite(n) then return false end
+    end
+    return true
+end
+
+local function valid_effect(value)
+    if type(value) == "string" then return effects[value] == true end
+    if not plain(value) or next(value) == nil then return false end
+    local count = 0
+    for key, v in pairs(value) do
+        if type(key) == "number" then
+            if key < 1 or key % 1 ~= 0 or type(v) ~= "string" or not effects[v] then
+                return false
+            end
+            count = count + 1
+        elseif key == "opacity" or key == "scale" then
+            if not unit(v) then return false end
+        elseif key == "offset" then
+            if not valid_offset(v) then return false end
+        else
+            return false
+        end
+    end
+    for i = 1, count do if rawget(value, i) == nil then return false end end
+    return true
+end
+
+function policy.is_effect_table(value)
+    if type(value) ~= "table" then return false end
+    if value[1] ~= nil or value.opacity ~= nil or value.scale ~= nil or value.offset ~= nil then
+        return true
+    end
+    for key in pairs(value) do
+        if type(key) == "number" then return true end
+    end
+    return false
+end
+
 local function effect_words(setting)
-    return setting == false or words(setting, effects)
+    return setting == false or valid_effect(setting)
 end
 
 -- Every transition setting and what makes its value valid. frame is true for
@@ -170,10 +219,14 @@ local function client_key(key, setting)
         if type(setting) == "number" then return "ignored" end
         return false
     end
-    if type(setting) == "number" then return true end
-    if setting == false or (client_entrances[key] and words(setting, effects)) then return true end
-    local keys = client_entrances[key] and client_entrance_keys or timing_keys
-    return validate(setting, keys, true)
+    if type(setting) == "number" or setting == false then return true end
+    if client_entrances[key] then
+        if type(setting) == "string" then return effects[setting] == true end
+        if not plain(setting) or next(setting) == nil then return false end
+        if policy.is_effect_table(setting) then return valid_effect(setting) end
+        return validate(setting, client_entrance_keys, true)
+    end
+    return validate(setting, timing_keys, true)
 end
 
 local function drawin_visible_other(key, setting)

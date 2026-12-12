@@ -99,6 +99,7 @@ struct declare_band {
         float delay;
         float last_elapsed;
         float bezier[4];
+        struct widget_transition_effect enter, exit;
         uint64_t owner;
         uint32_t occurrence;
         bool opacity_carrier;
@@ -636,7 +637,7 @@ record_client_exit(const struct widget_node *n)
     struct declare_record *record = &recording->records[recording->records_len - 1];
     record->client_exit = true;
     record->exit_policy = n->transition;
-    if (n->transition.exit_state || n->transition.tag_exit)
+    if (n->transition.exit.state || n->transition.tag_exit.state)
         hold_exit_owner(recording, n->client);
 }
 
@@ -1149,6 +1150,8 @@ transition_extra_set(struct declare_band *band, uint32_t id,
     e->lut_id = tr->lut_id;
     e->delay = tr->delay;
     memcpy(e->bezier, tr->bezier, sizeof(e->bezier));
+    e->enter = tr->enter;
+    e->exit = tr->exit.state ? tr->exit : tr->tag_exit;
     e->owner = owner;
     e->occurrence = occurrence;
     e->opacity_carrier = tr->opacity_transition
@@ -1416,12 +1419,16 @@ transition_step(Clay_TransitionCallbackArguments arguments)
 }
 
 static Clay_TransitionData
-transition_compose(Clay_TransitionData state, Clay_TransitionProperty properties, uint16_t effects)
+transition_compose(Clay_TransitionData state, Clay_TransitionProperty properties,
+    const struct widget_transition_effect *eff)
 {
+    uint16_t effects = eff->state;
     if (effects & WIDGET_TRANSITION_SLIDE_LEFT) state.boundingBox.x = -state.boundingBox.width;
     if (effects & WIDGET_TRANSITION_SLIDE_RIGHT) state.boundingBox.x = Clay_GetLayoutDimensions().width;
     if (effects & WIDGET_TRANSITION_SLIDE_UP) state.boundingBox.y = -state.boundingBox.height;
     if (effects & WIDGET_TRANSITION_SLIDE_DOWN) state.boundingBox.y = Clay_GetLayoutDimensions().height;
+    if (effects & WIDGET_TRANSITION_OFFSET_X) state.boundingBox.x += eff->offset[0];
+    if (effects & WIDGET_TRANSITION_OFFSET_Y) state.boundingBox.y += eff->offset[1];
     if (effects & WIDGET_TRANSITION_GROW) {
         if (properties & CLAY_TRANSITION_PROPERTY_WIDTH) state.boundingBox.width = 0;
         if (properties & CLAY_TRANSITION_PROPERTY_HEIGHT) state.boundingBox.height = 0;
@@ -1432,88 +1439,55 @@ transition_compose(Clay_TransitionData state, Clay_TransitionProperty properties
             : effects & WIDGET_TRANSITION_SCALE_BOTTOM ? 3
             : effects & WIDGET_TRANSITION_SCALE_LEFT ? 4
             : effects & WIDGET_TRANSITION_SCALE_RIGHT ? 5 : 0;
-        state.overlayColor = (Clay_Color){anchor != 0, !!(effects & WIDGET_TRANSITION_FADE), anchor, 1};
+        float r = anchor ? eff->scale_delta : 0.0f;
+        float g = (effects & WIDGET_TRANSITION_FADE)
+            ? 1.0f - (1.0f - state.overlayColor.g) * (1.0f - eff->fade_delta)
+            : state.overlayColor.g;
+        float a = fmaxf(r, g);
+        state.overlayColor = (Clay_Color){r, g, anchor * a, a};
     }
     return state;
 }
 
-#define TRANSITION_PAIR(X, name, bits) \
-    X(name, bits) \
-    X(name##_fade, (bits) | WIDGET_TRANSITION_FADE)
-#define TRANSITION_VARIANTS(X, name, bits) \
-    TRANSITION_PAIR(X, name, bits) \
-    TRANSITION_PAIR(X, name##_grow, (bits) | WIDGET_TRANSITION_GROW) \
-    TRANSITION_PAIR(X, name##_scale, (bits) | WIDGET_TRANSITION_SCALE) \
-    TRANSITION_PAIR(X, name##_scale_top, (bits) | WIDGET_TRANSITION_SCALE_TOP) \
-    TRANSITION_PAIR(X, name##_scale_bottom, (bits) | WIDGET_TRANSITION_SCALE_BOTTOM) \
-    TRANSITION_PAIR(X, name##_scale_left, (bits) | WIDGET_TRANSITION_SCALE_LEFT) \
-    TRANSITION_PAIR(X, name##_scale_right, (bits) | WIDGET_TRANSITION_SCALE_RIGHT)
-#define TRANSITION_STATES(X) \
-    TRANSITION_PAIR(X, grow, WIDGET_TRANSITION_GROW) \
-    TRANSITION_PAIR(X, scale, WIDGET_TRANSITION_SCALE) \
-    TRANSITION_PAIR(X, scale_top, WIDGET_TRANSITION_SCALE_TOP) \
-    TRANSITION_PAIR(X, scale_bottom, WIDGET_TRANSITION_SCALE_BOTTOM) \
-    TRANSITION_PAIR(X, scale_left, WIDGET_TRANSITION_SCALE_LEFT) \
-    TRANSITION_PAIR(X, scale_right, WIDGET_TRANSITION_SCALE_RIGHT) \
-    X(fade, WIDGET_TRANSITION_FADE) \
-    TRANSITION_VARIANTS(X, slide_left, WIDGET_TRANSITION_SLIDE_LEFT) \
-    TRANSITION_VARIANTS(X, slide_right, WIDGET_TRANSITION_SLIDE_RIGHT) \
-    TRANSITION_VARIANTS(X, slide_up, WIDGET_TRANSITION_SLIDE_UP) \
-    TRANSITION_VARIANTS(X, slide_down, WIDGET_TRANSITION_SLIDE_DOWN)
-#define TRANSITION_ADAPTER(name, bits) \
-    static Clay_TransitionData transition_##name(Clay_TransitionData state, Clay_TransitionProperty properties) \
-    { return transition_compose(state, properties, bits); }
-TRANSITION_STATES(TRANSITION_ADAPTER)
-#undef TRANSITION_ADAPTER
-
-typedef Clay_TransitionData (*transition_state_fn)(Clay_TransitionData, Clay_TransitionProperty);
-static transition_state_fn const transition_states[] = {
-#define TRANSITION_ENTRY(name, bits) [bits] = transition_##name,
-    TRANSITION_STATES(TRANSITION_ENTRY)
-#undef TRANSITION_ENTRY
-};
-#undef TRANSITION_STATES
-#undef TRANSITION_VARIANTS
-#undef TRANSITION_PAIR
-
-static transition_state_fn
-transition_state(uint16_t state)
+static bool
+transition_has_effect(uint16_t state)
 {
-    return state < LENGTH(transition_states) ? transition_states[state] : NULL;
-}
-
-static uint16_t
-transition_effects(transition_state_fn state)
-{
-    if (state)
-        for (size_t i = 1; i < LENGTH(transition_states); i++)
-            if (transition_states[i] == state) return i;
-    return 0;
+    return (state & ~WIDGET_TRANSITION_NONE) != 0;
 }
 
 static Clay_TransitionData
-transition_enter_snapped(Clay_TransitionData state, Clay_TransitionProperty properties)
+transition_enter_initial(Clay_TransitionData state, Clay_TransitionProperty properties)
 {
-    (void)properties;
-    return state;
+    uint32_t id = clay_entering_id();
+    /* With motion off Clay still enters the element, so its signals fire,
+     * and the first frame already shows the target. */
+    if (animations_disabled) return state;
+    const struct transition_extra *extra = transition_extra_find(solving_band, id);
+    return extra ? transition_compose(state, properties, &extra->enter) : state;
+}
+
+static Clay_TransitionData
+transition_exit_final(Clay_TransitionData state, Clay_TransitionProperty properties)
+{
+    uint32_t id = clay_exiting_id();
+    const struct transition_extra *extra = transition_extra_find(solving_band, id);
+    return extra ? transition_compose(state, properties, &extra->exit) : state;
 }
 
 static Clay_TransitionElementConfig
 transition_config(const struct widget_transition *n)
 {
-    uint16_t exit_state = n->exit_state ? n->exit_state : n->tag_exit;
-    float exit_dur = n->exit_state ? n->exit_duration : n->tag_duration;
-    transition_state_fn enter = n->duration > 0 ? transition_state(n->enter_state) : NULL;
-    /* With motion off Clay still enters the element, so its signals fire,
-     * and the first frame already shows the target. */
-    if (enter && animations_disabled) enter = transition_enter_snapped;
+    uint16_t exit_state = n->exit.state ? n->exit.state : n->tag_exit.state;
+    float exit_dur = n->exit.state ? n->exit_duration : n->tag_duration;
     return (Clay_TransitionElementConfig) {
         .handler = transition_step,
         .duration = n->duration > 0 ? n->delay + n->duration : 0,
         .properties = n->properties,
         .interactionHandling = CLAY_TRANSITION_ALLOW_INTERACTIONS_WHILE_TRANSITIONING_POSITION,
-        .enter = {.setInitialState = enter},
-        .exit = {.setFinalState = exit_dur > 0 ? transition_state(exit_state) : NULL,
+        .enter = {.setInitialState = n->duration > 0 && transition_has_effect(n->enter.state)
+            ? transition_enter_initial : NULL},
+        .exit = {.setFinalState = exit_dur > 0 && transition_has_effect(exit_state)
+            ? transition_exit_final : NULL,
             .siblingOrdering = n->exit_order},
     };
 }
@@ -1643,7 +1617,9 @@ luaA_client_geometry_is_solved(lua_State *L)
             (uint32_t)node_handle(c->node), 0);
         Clay_ElementData data = Clay_GetElementData(id);
         if (data.found) {
-            area_t box = client_solved_box(c, m, data.boundingBox);
+            Clay_BoundingBox solved = data.boundingBox;
+            clay_transition_target_box(id, &solved);
+            area_t box = client_solved_box(c, m, solved);
             matches = AREA_EQUAL(c->geometry, box);
         }
         Clay_SetCurrentContext(previous);
@@ -1668,7 +1644,9 @@ clients_settle(Monitor *m, struct declare_band *band)
         if (c->resize) continue;
         /* A fullscreen client's box is the monitor's. */
         if (c->fullscreen) continue;
-        client_set_solved_geometry(c, client_solved_box(c, m, data.boundingBox));
+        Clay_BoundingBox solved = data.boundingBox;
+        clay_transition_target_box((Clay_ElementId) { .id = r->id }, &solved);
+        client_set_solved_geometry(c, client_solved_box(c, m, solved));
     }
 }
 
@@ -2594,7 +2572,7 @@ static bool
 frame_grow_clip(const drawin_t *d, Clay_ElementDeclaration *frame)
 {
     if (!d->animation.enabled || frame->custom.customData
-            || !((d->animation.enter_state | d->animation.exit_state | d->animation.tag_exit)
+            || !((d->animation.enter.state | d->animation.exit.state | d->animation.tag_exit.state)
                 & WIDGET_TRANSITION_GROW))
         return false;
     frame->custom.customData = RENDER_CLIP_MARK;
@@ -2674,16 +2652,18 @@ declare_widget_frame(drawin_t *d, struct widget_host *host, Clay_ElementId id,
  * their committed chrome when the allocation is animating around it. Read the
  * solved tree so retained exits need no live Lua object or registry pointer. */
 static void
-animation_constraints(struct render_state *render, int32_t index, Clay_BoundingBox bounds)
+animation_constraints(struct declare_band *band, int32_t index, Clay_BoundingBox bounds)
 {
+    struct render_state *render = band->render;
     struct clay_element_view view;
     clay_element_view(index, &view);
     if (!view.text && view.config.transition.handler) {
         uint64_t owner = declare_userdata_handle(view.config.userData);
         unsigned kind = owner >> 32;
         Clay_TransitionElementConfig *transition = &view.config.transition;
-        bool slide_in = transition_effects(transition->enter.setInitialState) & WIDGET_TRANSITION_SLIDE;
-        bool slide_out = transition_effects(transition->exit.setFinalState) & WIDGET_TRANSITION_SLIDE;
+        const struct transition_extra *ex = transition_extra_find(band, view.id);
+        bool slide_in = ex && (ex->enter.state & WIDGET_TRANSITION_SLIDE);
+        bool slide_out = ex && (ex->exit.state & WIDGET_TRANSITION_SLIDE);
         if (kind == DECLARE_KIND_DRAWIN && ((view.entering && slide_in) || (view.exiting && slide_out)))
             render_constraint(render, owner, bounds, false);
         if (kind == DECLARE_KIND_CLIENT && (transition->properties
@@ -2707,7 +2687,7 @@ animation_constraints(struct render_state *render, int32_t index, Clay_BoundingB
         }
     }
     for (uint16_t i = 0; i < view.children_len; i++)
-        animation_constraints(render, view.children[i], bounds);
+        animation_constraints(band, view.children[i], bounds);
 }
 
 /* --- drawins ---
@@ -5053,10 +5033,10 @@ declare_output_frame(struct declare_output *dout, Monitor *m)
         }
         struct widget_transition policy = record->exit_policy;
         bool tagged = c && client_has_surface(c);
-        if (tagged) policy.exit_state = policy.tag_exit;
+        if (tagged) policy.exit = policy.tag_exit;
         policy.duration = tagged ? policy.tag_duration : policy.exit_duration;
         policy.exit_duration = policy.duration;
-        policy.properties |= widget_transition_properties(policy.exit_state);
+        policy.properties |= widget_transition_properties(policy.exit.state);
         Clay_TransitionElementConfig departure = transition_declare(band, record->id, &policy, record->handle, 0);
         /* A stack client's column leaves in the same frame. Clay skips the
          * exit of a child whose parent left unless the child asks for it
@@ -5213,7 +5193,7 @@ declare_output_frame(struct declare_output *dout, Monitor *m)
 	}
     render_constraints_begin(band->render);
     for (int32_t i = 0; i < clay_root_count(); i++) {
-        animation_constraints(band->render, clay_root_element(i),
+        animation_constraints(band, clay_root_element(i),
             (Clay_BoundingBox){0, 0, m->m.width, m->m.height});
     }
     /* Clay interpolates border color without widths; the shape paints that
@@ -6099,7 +6079,7 @@ dump_record_line(buffer_t *buf, struct declare_band *band,
         buffer_adds(buf, " shape");
     }
 	if (declared && (declaration.transition.properties & CLAY_TRANSITION_PROPERTY_OVERLAY_COLOR)) {
-		buffer_addf(buf, " fade_alpha %.6f", declaration.overlayColor.g > 0 ? declaration.overlayColor.a : 0);
+		buffer_addf(buf, " fade_alpha %.6f", declaration.overlayColor.g);
 		dump_presentation(buf, band->render, r->handle, declaration.overlayColor, data.boundingBox);
 	}
 	if (data.found) {
@@ -6157,7 +6137,7 @@ dump_clay_line(buffer_t *buf, struct declare_band *band,
 				c->floating.offset.x, c->floating.offset.y, c->floating.zIndex);
 	}
 	if (!el->text && (el->config.transition.properties & CLAY_TRANSITION_PROPERTY_OVERLAY_COLOR)) {
-		buffer_addf(buf, " fade_alpha %.6f", el->config.overlayColor.g > 0 ? el->config.overlayColor.a : 0);
+		buffer_addf(buf, " fade_alpha %.6f", el->config.overlayColor.g);
 		dump_presentation(buf, band->render, declare_userdata_handle(el->config.userData),
 			el->config.overlayColor, data.boundingBox);
 	}
