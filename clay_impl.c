@@ -357,6 +357,139 @@ clay_exit_transition(Clay_ElementId id, Clay_TransitionElementConfig transition)
     }
 }
 
+static Clay_LayoutElement *
+tail_find_element(Clay_Context *context, Clay_LayoutElement *el, uint32_t target_id)
+{
+    if (!el || el->isTextElement) return NULL;
+    if (el->id == target_id) return el;
+    for (int32_t j = 0; j < el->children.length; j++) {
+        int32_t idx = el->children.elements[j];
+        if (idx < 0 || idx >= context->layoutElements.capacity) continue;
+        Clay_LayoutElement *found = tail_find_element(context,
+            &context->layoutElements.internalArray[idx], target_id);
+        if (found) return found;
+    }
+    return NULL;
+}
+
+static void
+tail_bounds_walk(Clay_Context *context, Clay_LayoutElement *el,
+    int32_t *min_el, int32_t *min_child)
+{
+    if (!el) return;
+    int32_t idx = (int32_t)(el - context->layoutElements.internalArray);
+    if (idx >= context->layoutElements.length && idx < *min_el)
+        *min_el = idx;
+    if (el->isTextElement || !el->children.length || !el->children.elements)
+        return;
+    int32_t cidx = (int32_t)(el->children.elements - context->layoutElementChildren.internalArray);
+    if (cidx >= context->layoutElementChildren.length && cidx < *min_child)
+        *min_child = cidx;
+    for (int32_t j = 0; j < el->children.length; j++) {
+        int32_t child = el->children.elements[j];
+        if (child >= context->layoutElements.length && child < context->layoutElements.capacity)
+            tail_bounds_walk(context, &context->layoutElements.internalArray[child],
+                min_el, min_child);
+    }
+}
+
+/* Detach an in-flow exiting client to the root at its last box so it paints
+ * above remaining tiled siblings' floating surfaces, and fold its prior-frame
+ * floating surface leaf into its cloned slot so Clay carries it across every
+ * exit frame. */
+void
+clay_exit_prepare(Clay_ElementId id, Clay_ElementId slot_id, Clay_ElementId surface_id)
+{
+    Clay_Context *context = Clay_GetCurrentContext();
+    Clay__TransitionDataInternal *data = NULL;
+    for (int32_t i = 0; i < context->transitionDatas.length; i++) {
+        Clay__TransitionDataInternal *cand = &context->transitionDatas.internalArray[i];
+        if (cand->elementId == id.id) { data = cand; break; }
+    }
+    if (!data || !data->transitionOut || !data->elementThisFrame) return;
+    Clay_LayoutElementHashMapItem *surface_item = surface_id.id
+        ? Clay__GetHashMapItem(surface_id.id) : &Clay_LayoutElementHashMapItem_DEFAULT;
+    bool has_surface = surface_item != &Clay_LayoutElementHashMapItem_DEFAULT
+        && surface_item->generation == context->generation + 1
+        && surface_item->layoutElement && !surface_item->layoutElement->isTextElement;
+    if (data->elementThisFrame->config.floating.attachTo == CLAY_ATTACH_TO_NONE) {
+        Clay_LayoutElementHashMapItem *item = Clay__GetHashMapItem(id.id);
+        if (item != &Clay_LayoutElementHashMapItem_DEFAULT) {
+            data->elementThisFrame->config.floating.attachTo = CLAY_ATTACH_TO_ROOT;
+            data->elementThisFrame->config.floating.offset = (Clay_Vector2){
+                item->boundingBox.x, item->boundingBox.y};
+            data->elementThisFrame->config.floating.parentId =
+                Clay__HashString(CLAY_STRING("Clay__RootContainer"), 0).id;
+            data->elementThisFrame->config.floating.zIndex = has_surface
+                ? surface_item->layoutElement->config.floating.zIndex : 0;
+        }
+    }
+    if (!slot_id.id || !has_surface) return;
+    Clay_LayoutElement *slot = tail_find_element(context, data->elementThisFrame, slot_id.id);
+    if (!slot) return;
+    for (int32_t j = 0; j < slot->children.length; j++) {
+        int32_t child = slot->children.elements[j];
+        if (child >= 0 && child < context->layoutElements.capacity
+                && context->layoutElements.internalArray[child].id == surface_id.id)
+            return;
+    }
+    int32_t min_el = context->layoutElements.capacity;
+    int32_t min_child = context->layoutElementChildren.capacity;
+    for (int32_t i = 0; i < context->transitionDatas.length; i++) {
+        Clay__TransitionDataInternal *other = &context->transitionDatas.internalArray[i];
+        if (other->transitionOut && other->elementThisFrame)
+            tail_bounds_walk(context, other->elementThisFrame, &min_el, &min_child);
+    }
+    int32_t dest_el = min_el - 1;
+    int32_t need_children = (int32_t)slot->children.length + 1;
+    int32_t dest_child = min_child - need_children;
+    if (dest_el <= context->layoutElements.length
+            || dest_child <= context->layoutElementChildren.length)
+        return;
+    int32_t surface_idx = (int32_t)(surface_item->layoutElement - context->layoutElements.internalArray);
+    Clay_LayoutElement *copy = &context->layoutElements.internalArray[dest_el];
+    *copy = *surface_item->layoutElement;
+    copy->config.floating = (Clay_FloatingElementConfig){0};
+    copy->config.transition = (Clay_TransitionElementConfig){0};
+    copy->config.layout.sizing = (Clay_Sizing){
+        CLAY_SIZING_GROW(0, CLAY__MAXFLOAT), CLAY_SIZING_GROW(0, CLAY__MAXFLOAT)};
+    copy->children = (Clay__LayoutElementChildren){0};
+    copy->floatingChildrenCount = 0;
+    context->layoutElementIdStrings.internalArray[dest_el] =
+        context->layoutElementIdStrings.internalArray[surface_idx];
+    context->layoutElementClipElementIds.internalArray[dest_el] = 0;
+    for (int32_t j = 0; j < slot->children.length; j++)
+        context->layoutElementChildren.internalArray[dest_child + j] = slot->children.elements[j];
+    context->layoutElementChildren.internalArray[dest_child + slot->children.length] = dest_el;
+    slot->children.elements = &context->layoutElementChildren.internalArray[dest_child];
+    slot->children.length = (uint16_t)need_children;
+}
+
+bool
+clay_exit_info(Clay_ElementId id, float *elapsed, float *duration, void **userdata)
+{
+    Clay_Context *context = Clay_GetCurrentContext();
+    Clay_LayoutElementHashMapItem *item = Clay__GetHashMapItem(id.id);
+    if (item == &Clay_LayoutElementHashMapItem_DEFAULT
+            || item->generation > context->generation)
+        return false;
+    for (int32_t i = 0; i < context->transitionDatas.length; i++) {
+        Clay__TransitionDataInternal *data = &context->transitionDatas.internalArray[i];
+        if (data->elementId != id.id) continue;
+        if (!data->transitionOut || !data->elementThisFrame
+                || !data->elementThisFrame->config.transition.exit.setFinalState)
+            return false;
+        if (elapsed)
+            *elapsed = data->state == CLAY_TRANSITION_STATE_EXITING ? data->elapsedTime : 0.0f;
+        if (duration)
+            *duration = data->elementThisFrame->config.transition.duration;
+        if (userdata)
+            *userdata = data->elementThisFrame->config.userData;
+        return true;
+    }
+    return false;
+}
+
 void
 clay_scroll_set(Clay_ElementId id, float x, float y)
 {

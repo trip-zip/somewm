@@ -309,4 +309,16 @@ int render_nodes_swept(struct render_state *rs);
 void render_draw_surface(struct render_state *, struct paint *, struct wlr_surface *,
     int width, int height, struct render_surface_origin, const float radii[4]);
 
+/* Capture a closing client's toplevel and subsurfaces into an owned GPU
+ * texture keyed by handle, replacing any prior snapshot for that handle.
+ * unmapping names the surface currently emitting unmap (whose mapped flag was
+ * just cleared by wlroots). The caller's GLES2 context must be current. */
+bool render_snapshot_capture(struct render_state *rs, struct paint *p,
+    uint64_t handle, struct wlr_surface *surface, struct wlr_surface *unmapping,
+    float logical_w, float logical_h, struct render_surface_origin origin);
+bool render_snapshot_has(struct render_state *rs, uint64_t handle);
+void render_snapshot_remove(struct render_state *rs, uint64_t handle);
+/* Release all kept close-exit textures under the caller's current GLES2 context. */
+void render_snapshots_clear(struct render_state *rs);
+
 #endif

@@ -42,6 +42,8 @@ Grid dependency stages use private geometry copies and private callbacks. Public
 | `clay_exiting_id` | Finds the first `transitionDatas` record with `state == CLAY_TRANSITION_STATE_EXITING` whose ID-map entry is still at or below `context->generation`, so `setFinalState` can look up per-element exit values by element ID before Clay clones the subtree and updates its generation. |
 | `clay_reenter` | Marks a root absent from the prior declarations as appearing again and resets its transition clock before and after its first solve, so a cached exit or the band's prior frame interval cannot advance the new entrance. |
 | `clay_exit_transition` | Writes the prior element and transition configurations and departure flag from an authored client policy before an omitted subtree is copied for its exit; geometry and scene state are untouched. |
+| `clay_exit_prepare` | Detaches an in-flow exiting client to the root at its last bounding box and folds its prior-frame floating surface leaf into its tail-cloned slot so Clay preserves content across every exit frame. |
+| `clay_exit_info` | Reads `layoutElementsHashMap` generation and `transitionDatas` to report whether an omitted element is exiting on the current frame along with its elapsed time, total duration and userData. |
 | `clay_scroll_set` | Uses `Clay_GetScrollContainerData` to write a matching `scrollContainerDatas.scrollPosition`; it does not address the context directly. |
 | `clay_root_count` | Reads `layoutElementTreeRoots.length` for tree-dump traversal. |
 | `clay_root_element` | Reads a `layoutElementTreeRoots` entry's `layoutElementIndex` to locate a dump root. |

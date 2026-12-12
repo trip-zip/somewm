@@ -45,6 +45,7 @@ All notable changes to somewm will be documented in this file.
 
 - Calling `client:unmanage()` on a Wayland window no longer crashes the compositor.
 - somewm no longer crashes on exit when XWayland failed to start.
+- A window that closes or leaves the viewed tag with an exit animation now shows its content and shadow until the animation ends, instead of drawing an empty frame.
 - A focused window moved to another screen with `c:move_to_screen()` keeps the focus. Before, a window already on that screen took the focus and the moved window was marked urgent.
 - Every key binding that matches a key press or release now runs, the most recently added first. Before, only the first one added ran, so a second binding on the same keys did nothing.
 - Unplugging a monitor repeatedly no longer grows `awful.permissions.saved_tags`. Each removal replaces that output's saved tags.

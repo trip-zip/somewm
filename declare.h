@@ -61,6 +61,7 @@ double declare_cursor_magnification(void);
 /* Release retained nodes while their owning objects are still alive. */
 void declare_hot_reload(void);
 void declare_state_clear(void);
+void declare_client_close_capture(Client *c, struct wlr_surface *unmapping, bool tentative);
 bool declare_in_frame(void);
 
 /* If dirty, run the frame: the global signal clay::declare has Lua compile

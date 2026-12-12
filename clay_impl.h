@@ -34,6 +34,8 @@ bool clay_transition_target_box(Clay_ElementId id, Clay_BoundingBox *out);
 size_t clay_active_transitions(uint32_t *ids, size_t cap);
 void clay_reenter(Clay_ElementId id, bool appearing);
 void clay_exit_transition(Clay_ElementId id, Clay_TransitionElementConfig transition);
+void clay_exit_prepare(Clay_ElementId id, Clay_ElementId slot_id, Clay_ElementId surface_id);
+bool clay_exit_info(Clay_ElementId id, float *elapsed, float *duration, void **userdata);
 bool clay_element_declaration(Clay_ElementId id, Clay_ElementDeclaration *out);
 /* The size a text element of this run and font fits to when nothing bounds
  * its width, from the current context's measure cache. */

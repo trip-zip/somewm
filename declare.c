@@ -126,6 +126,14 @@ struct declare_band {
     size_t entrances_len, entrances_cap;
     struct exit_owner *exit_owners;
     size_t exit_owners_len, exit_owners_cap;
+    struct exiting_shadow {
+        uint32_t client_id;
+        uint64_t handle;
+        int16_t z;
+        struct render_shadow *shadow;
+    } *exiting_shadows;
+    size_t exiting_shadows_len, exiting_shadows_cap;
+    size_t active_client_exit;
     uint64_t *command_handles;
     size_t command_handles_len;
     uint64_t x11_order; /* hash of the X11 window ids last sent as the X stack */
@@ -224,6 +232,9 @@ struct declare_record {
 	bool has_host;
     bool client_exit;
     struct widget_transition exit_policy;
+    uint32_t exit_slot_id, exit_surface_id;
+    struct render_shadow *exit_shadow;
+    int16_t exit_shadow_z;
 	struct widget_host host;
 };
 
@@ -637,6 +648,7 @@ record_client_exit(const struct widget_node *n)
     struct declare_record *record = &recording->records[recording->records_len - 1];
     record->client_exit = true;
     record->exit_policy = n->transition;
+    recording->active_client_exit = recording->records_len;
     if (n->transition.exit.state || n->transition.tag_exit.state)
         hold_exit_owner(recording, n->client);
 }
@@ -644,6 +656,8 @@ record_client_exit(const struct widget_node *n)
 void *
 declare_handle_get(uint64_t handle, enum declare_kind *kind)
 {
+	if (kind)
+		*kind = 0;
 	struct node *n = node_by_id((uint32_t)handle);
 	if (!n || n->owner_kind != (enum declare_kind)(handle >> 32))
 		return NULL;
@@ -1033,6 +1047,11 @@ declare_shadow(struct render_shadow *shadow, const shadow_config_t *override,
 		.custom.customData = render_shadow_tag(shadow),
 	};
 	enum declare_src src = override ? DECLARE_SRC_USER : DECLARE_SRC_THEME;
+	if (!drawin && recording && !recording->exhausted && recording->active_client_exit) {
+		struct declare_record *ce = &recording->records[recording->active_client_exit - 1];
+		ce->exit_shadow = shadow;
+		ce->exit_shadow_z = e.floating.zIndex;
+	}
 	declare_leaf("SHADOW", handle, src, src,
 		Clay__HashStringWithOffset(CLAY_STRING("SHADOW"), (uint32_t)handle, 0), &e);
 }
@@ -2021,6 +2040,8 @@ declare_composite(const struct widget_host *host, size_t i, int16_t z,
 		 * (animation_constraints). */
 		if (composite_sized && (n->probe || !composite_probed))
 			e.transition = (Clay_TransitionElementConfig){.handler = transition_step};
+		if (!n->probe && recording && !recording->exhausted && recording->active_client_exit)
+			recording->records[recording->active_client_exit - 1].exit_surface_id = id.id;
 		declare_leaf(name, n->surface, n->src[0], n->src[1], id, &e);
 		return i + 1;
 	}
@@ -2029,6 +2050,9 @@ declare_composite(const struct widget_host *host, size_t i, int16_t z,
 	native_open(id);
 	native_configure(&e);
 	record_open(name, handle, id, &e, n->src[0], n->src[1], NULL);
+	if (n->name && !strcmp(n->name, "SLOT")
+			&& recording && !recording->exhausted && recording->active_client_exit)
+		recording->records[recording->active_client_exit - 1].exit_slot_id = id.id;
     record_client_exit(n);
 	size_t next = i + 1;
 	for (uint16_t k = 0; k < n->children; k++)
@@ -2089,6 +2113,7 @@ declare_client_frame(const struct widget_host *host, size_t i, int16_t z,
     e->transition.enter.trigger = CLAY_TRANSITION_ENTER_TRIGGER_ON_FIRST_PARENT_FRAME;
     unsigned inherited = composite_clip_scope;
     bool sized = composite_sized;
+    size_t saved_client_exit = recording ? recording->active_client_exit : 0;
     composite_sized = sized || (e->transition.handler && (e->transition.properties
         & (CLAY_TRANSITION_PROPERTY_WIDTH | CLAY_TRANSITION_PROPERTY_HEIGHT)));
     unsigned by = inherited ? inherited : clamp ? RENDER_CLIP_BOUNDS : 0;
@@ -2131,6 +2156,7 @@ declare_client_frame(const struct widget_host *host, size_t i, int16_t z,
 		native_close();
 		declare_composite(host, widget_subtree_end(d, i + 1), z, n->client, opacity, clamp, ids);
 		native_close();
+        if (recording) recording->active_client_exit = saved_client_exit;
         composite_clip_scope = inherited;
         composite_sized = sized;
 		return;
@@ -2158,6 +2184,7 @@ declare_client_frame(const struct widget_host *host, size_t i, int16_t z,
 	for (uint16_t k = 0; k < n->children; k++)
 		next = declare_composite(host, next, z, n->client, opacity, clamp, ids);
 	native_close();
+    if (recording) recording->active_client_exit = saved_client_exit;
     composite_clip_scope = inherited;
     composite_sized = sized;
 }
@@ -4100,6 +4127,69 @@ declare_walk(Monitor *m, struct node *n, const struct walk_path *path)
 }
 
 static void
+exiting_shadow_add(struct declare_band *band, uint32_t client_id, uint64_t handle,
+	int16_t z, struct render_shadow *shadow)
+{
+	for (size_t i = 0; i < band->exiting_shadows_len; i++) {
+		if (band->exiting_shadows[i].client_id != client_id) continue;
+		band->exiting_shadows[i] = (struct exiting_shadow){client_id, handle, z, shadow};
+		return;
+	}
+	if (band->exiting_shadows_len == band->exiting_shadows_cap) {
+		band->exiting_shadows_cap = band->exiting_shadows_cap ? band->exiting_shadows_cap * 2 : 4;
+		p_realloc(&band->exiting_shadows, band->exiting_shadows_cap);
+	}
+	band->exiting_shadows[band->exiting_shadows_len++] =
+		(struct exiting_shadow){client_id, handle, z, shadow};
+}
+
+static void
+declare_exiting_shadows(struct declare_band *band)
+{
+	for (size_t i = 0; i < band->exiting_shadows_len;) {
+		struct exiting_shadow *entry = &band->exiting_shadows[i];
+		float elapsed = 0.0f, total_duration = 0.0f;
+		void *userdata = NULL;
+		if (!clay_exit_info((Clay_ElementId){.id = entry->client_id},
+				&elapsed, &total_duration, &userdata)) {
+			band->exiting_shadows[i] = band->exiting_shadows[--band->exiting_shadows_len];
+			continue;
+		}
+		/* Match transition_step's completion test so the shadow is omitted on
+		 * the frame Clay drops the exiting owner from render commands. */
+		const struct transition_extra *extra = transition_extra_find(band, entry->client_id);
+		float delay = extra ? extra->delay : 0.0f;
+		float duration = fmaxf(0.0f, total_duration - delay);
+		bool skip_delay = extra && (extra->skip_delay
+			|| (extra->in_motion && elapsed < extra->last_elapsed));
+		float effective_delay = skip_delay ? 0.0f : delay;
+		bool will_complete = animations_disabled
+			|| animation_owner_disabled(userdata)
+			|| duration <= 0.0f
+			|| (elapsed >= effective_delay
+				&& fminf((elapsed - effective_delay) / duration, 1.0f) >= 1.0f);
+		if (will_complete) {
+			band->exiting_shadows[i] = band->exiting_shadows[--band->exiting_shadows_len];
+			continue;
+		}
+		Clay_ElementDeclaration e = {
+			.floating = {
+				.attachTo = CLAY_ATTACH_TO_ROOT,
+				.zIndex = entry->z,
+				.pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_PASSTHROUGH,
+				.clipTo = CLAY_CLIP_TO_NONE,
+			},
+			.custom.customData = render_shadow_tag(entry->shadow),
+		};
+		native_open(Clay__HashStringWithOffset(CLAY_STRING("SHADOW"),
+			(uint32_t)entry->handle, 0));
+		native_configure(&e);
+		native_close();
+		i++;
+	}
+}
+
+static void
 declare_scene(Monitor *m)
 {
 	attachment_targets_len = 0;
@@ -4107,6 +4197,7 @@ declare_scene(Monitor *m)
 	if (!screens_prepare(m) || !clips_prepare(m)) return;
 	seat_nodes_place(m);
 	declare_walk(m, &m->declare->tree->root, NULL);
+	declare_exiting_shadows(&m->declare->band);
 }
 
 /* The boxes of one subtree, in the preorder the tree table uses, rounded
@@ -4545,6 +4636,9 @@ declare_band_wipe(struct declare_band *band)
     free(band->command_handles);
     release_exit_owners(band, NULL, 0);
     free(band->exit_owners);
+    free(band->exiting_shadows);
+    band->exiting_shadows = NULL;
+    band->exiting_shadows_len = band->exiting_shadows_cap = 0;
     free(band->entrances);
     free(band->transition_baselines);
     free(band->transition_extras);
@@ -4668,7 +4762,12 @@ declare_state_clear(void)
         free(band->retained_dump);
         band->retained_dump = NULL;
         band->command_handles_len = 0;
+        band->exiting_shadows_len = 0;
         release_exit_owners(band, NULL, 0);
+        if (band->render) {
+            monitor_make_current();
+            render_snapshots_clear(band->render);
+        }
         Clay_SetCurrentContext(band->clay);
         int width, height;
         wlr_output_effective_resolution(m->declare->wlr_output, &width, &height);
@@ -4911,6 +5010,87 @@ transition_signals_emit(struct declare_band *band, size_t next_len)
     }
 }
 
+static bool
+animations_motion_disabled(bool *grabbed_out)
+{
+    bool grabbed = globalconf.mousegrabber != LUA_REFNIL;
+    bool disabled = grabbed;
+    if (grabbed_out) *grabbed_out = grabbed;
+    lua_getfield(globalconf_L, LUA_REGISTRYINDEX, "_LOADED");
+    lua_getfield(globalconf_L, -1, "somewm.animation");
+    if (lua_istable(globalconf_L, -1)) {
+        lua_getfield(globalconf_L, -1, "enabled");
+        disabled = disabled || !lua_toboolean(globalconf_L, -1);
+        lua_pop(globalconf_L, 1);
+        lua_getfield(globalconf_L, -1, "reduced_motion");
+        disabled = disabled || lua_toboolean(globalconf_L, -1);
+        lua_pop(globalconf_L, 1);
+    }
+    lua_pop(globalconf_L, 2);
+    return disabled;
+}
+
+void
+declare_client_close_capture(Client *c, struct wlr_surface *unmapping, bool tentative)
+{
+    if (!c || !c->node || !globalconf_L || !painter || client_is_unmanaged(c))
+        return;
+    struct wlr_surface *surface = client_has_surface(c) ? client_surface(c) : NULL;
+    uint64_t handle = node_handle(c->node);
+    bool motion_off = animations_motion_disabled(NULL);
+    bool client_off = animation_owner_disabled(leaf_userdata(handle, 1.0f));
+    Monitor *m;
+    wl_list_for_each(m, &mons, link) {
+        if (!m->declare) continue;
+        struct declare_band *band = &m->declare->band;
+        if (!band->context_valid || !band->clay || !band->render) continue;
+        for (size_t i = 0; i < band->records_len; i++) {
+            struct declare_record *record = &band->records[i];
+            if (!record->client_exit || record->handle != handle) continue;
+            bool has_exit = !motion_off && !client_off
+                && record->exit_policy.exit_duration > 0.0f
+                && transition_has_effect(record->exit_policy.exit.state);
+            if (!has_exit) {
+                if (!tentative) {
+                    record->client_exit = false;
+                    Clay_SetCurrentContext(band->clay);
+                    clay_exit_transition((Clay_ElementId){.id = record->id},
+                        (Clay_TransitionElementConfig){0});
+                    if (render_snapshot_has(band->render, handle)) {
+                        monitor_make_current();
+                        render_snapshot_remove(band->render, handle);
+                    }
+                }
+                return;
+            }
+            if (render_snapshot_has(band->render, handle))
+                return;
+            if (!surface || !wlr_surface_has_buffer(surface))
+                return;
+            float logical_w = (float)(surface->current.width - c->surface_origin.x);
+            float logical_h = (float)(surface->current.height - c->surface_origin.y);
+            Clay_SetCurrentContext(band->clay);
+            if (record->exit_surface_id) {
+                Clay_ElementData sd = Clay_GetElementData(
+                    (Clay_ElementId){.id = record->exit_surface_id});
+                if (sd.found) {
+                    if (sd.boundingBox.width > logical_w)
+                        logical_w = sd.boundingBox.width;
+                    if (sd.boundingBox.height > logical_h)
+                        logical_h = sd.boundingBox.height;
+                }
+            }
+            if (logical_w > 0.0f && logical_h > 0.0f) {
+                monitor_make_current();
+                render_snapshot_capture(band->render, painter, handle, surface,
+                    unmapping ? unmapping : surface,
+                    logical_w, logical_h, c->surface_origin);
+            }
+            return;
+        }
+    }
+}
+
 int
 declare_output_frame(struct declare_output *dout, Monitor *m)
 {
@@ -4969,19 +5149,7 @@ declare_output_frame(struct declare_output *dout, Monitor *m)
         if (d->node && d->node->ui_box && d->ui_dirty)
             widget_compile_box(globalconf_L, d);
     }
-    lua_getfield(globalconf_L, LUA_REGISTRYINDEX, "_LOADED");
-    lua_getfield(globalconf_L, -1, "somewm.animation");
-    animations_grabbed = globalconf.mousegrabber != LUA_REFNIL;
-    animations_disabled = animations_grabbed;
-    if (lua_istable(globalconf_L, -1)) {
-        lua_getfield(globalconf_L, -1, "enabled");
-        animations_disabled = animations_disabled || !lua_toboolean(globalconf_L, -1);
-        lua_pop(globalconf_L, 1);
-        lua_getfield(globalconf_L, -1, "reduced_motion");
-        animations_disabled = animations_disabled || lua_toboolean(globalconf_L, -1);
-        lua_pop(globalconf_L, 1);
-    }
-    lua_pop(globalconf_L, 2);
+    animations_disabled = animations_motion_disabled(&animations_grabbed);
     if (band->exhausted) goto failed;
 	start = now_us();
     in_frame = true;
@@ -5031,8 +5199,12 @@ declare_output_frame(struct declare_output *dout, Monitor *m)
             clay_exit_transition((Clay_ElementId){.id = record->id}, (Clay_TransitionElementConfig){0});
             continue;
         }
-        struct widget_transition policy = record->exit_policy;
         bool tagged = c && client_has_surface(c);
+        if (!tagged && animations_disabled) {
+            clay_exit_transition((Clay_ElementId){.id = record->id}, (Clay_TransitionElementConfig){0});
+            continue;
+        }
+        struct widget_transition policy = record->exit_policy;
         if (tagged) policy.exit = policy.tag_exit;
         policy.duration = tagged ? policy.tag_duration : policy.exit_duration;
         policy.exit_duration = policy.duration;
@@ -5043,6 +5215,14 @@ declare_output_frame(struct declare_output *dout, Monitor *m)
          * (clay.h:4487), and then attaches it to the root where it stood. */
         departure.exit.trigger = CLAY_TRANSITION_EXIT_TRIGGER_WHEN_PARENT_EXITS;
         clay_exit_transition((Clay_ElementId){.id = record->id}, departure);
+        if (departure.exit.setFinalState) {
+            clay_exit_prepare((Clay_ElementId){.id = record->id},
+                (Clay_ElementId){.id = record->exit_slot_id},
+                (Clay_ElementId){.id = record->exit_surface_id});
+            if (record->exit_shadow)
+                exiting_shadow_add(band, record->id, record->handle,
+                    record->exit_shadow_z, record->exit_shadow);
+        }
     }
     band->previous_records = old_records;
     band->previous_records_len = old_len;
@@ -5276,6 +5456,7 @@ failed:
     band->transition_extras_len = 0;
     band->active_transitions_len = 0;
     band->fg_runs_len = 0;
+    band->exiting_shadows_len = 0;
     screens_clear();
     record_end();
     lua_settop(globalconf_L, lua_top);
