@@ -140,6 +140,7 @@ struct rnode {
 	struct cairo_buffer *raster;
 	struct raster_placement raster_placement;
 	bool borrowed;
+	bool snapshot;
 	struct render_surface_origin surface_origin;
 	int configured_w, configured_h;
 	/* Its command vanished while its element stayed in the tree: the node
@@ -170,6 +171,14 @@ struct owner_constraint {
     int target_w, target_h;
 };
 
+struct surface_snapshot {
+    uint64_t handle;
+    struct paint_texture *texture;
+    float logical_w, logical_h;
+    int tex_w, tex_h;
+    uint64_t gen;
+};
+
 struct render_state {
     struct owner_constraint *constraints;
     size_t constraints_len, constraints_cap;
@@ -178,6 +187,8 @@ struct render_state {
     bool fades_prepared;
     struct fade_alias {uint64_t owner, ancestor; unsigned clip; bool seen;} *fade_aliases;
     size_t fade_aliases_len, fade_aliases_cap;
+    struct surface_snapshot *snapshots;
+    size_t snapshots_len, snapshots_cap;
     float fade_factor;
 	uint32_t output_id;
     bool enabled;
@@ -1701,15 +1712,54 @@ client_configure_changed(struct render_state *rs, struct rnode *n,
 	return true;
 }
 
+static struct surface_snapshot *snapshot_find(struct render_state *rs, uint64_t handle) {
+    if (!rs || !handle) return NULL;
+    for (size_t i = 0; i < rs->snapshots_len; i++)
+        if (rs->snapshots[i].handle == handle) return &rs->snapshots[i];
+    return NULL;
+}
+
+static void snapshot_remove(struct render_state *rs, size_t index) {
+    paint_texture_destroy(rs->snapshots[index].texture);
+    rs->snapshots[index] = rs->snapshots[--rs->snapshots_len];
+}
+
+bool render_snapshot_has(struct render_state *rs, uint64_t handle) {
+    return snapshot_find(rs, handle) != NULL;
+}
+
+void render_snapshot_remove(struct render_state *rs, uint64_t handle) {
+    if (!rs || !handle) return;
+    for (size_t i = 0; i < rs->snapshots_len; i++) {
+        if (rs->snapshots[i].handle == handle) {
+            snapshot_remove(rs, i);
+            return;
+        }
+    }
+}
+
+void render_snapshots_clear(struct render_state *rs) {
+    if (!rs) return;
+    while (rs->snapshots_len) snapshot_remove(rs, rs->snapshots_len - 1);
+}
+
 static int reconcile_surface(struct render_state *rs, struct rnode *n,
         Clay_RenderCommand *cmd, Clay_BoundingBox rbox,
         const struct render_client_hooks *hooks) {
     uint64_t data = (uintptr_t)cmd->renderData.custom.customData;
     n->handle = data & ~RENDER_PROBED_TAG;
     n->borrowed = true;
-    bool first = !n->draws;
-    n->draws = hooks && hooks->resolve && hooks->resolve(hooks->data, n->handle);
+    bool first = !n->draws || n->snapshot;
+    struct wlr_surface *live = hooks && hooks->resolve ? hooks->resolve(hooks->data, n->handle) : NULL;
+    struct surface_snapshot *snap = live ? NULL : snapshot_find(rs, n->handle);
+    n->draws = live != NULL || snap != NULL;
+    n->snapshot = !live && snap != NULL;
     if (!n->draws) return 0;
+    if (snap) {
+        snap->gen = rs->gen;
+        n->opacity = command_opacity(rs, cmd);
+        return 0;
+    }
     if (first && hooks->borrow) hooks->borrow(hooks->data, n->handle, rs);
     if (!(data & RENDER_PROBED_TAG) && client_configure_changed(rs, n, cmd))
         hooks->configure(hooks->data, n->handle, n->configured_w, n->configured_h);
@@ -1824,6 +1874,7 @@ static void record_changed(struct render_state *rs, const struct rnode *old, str
         || memcmp(&old->raster_placement,&n->raster_placement,sizeof(n->raster_placement))
         || old->mask_owner != n->mask_owner || old->mask_digest != n->mask_digest
         || old->raster_serial != n->raster_serial || old->opacity != n->opacity
+        || old->snapshot != n->snapshot
         || (n->borrowed && memcmp(&old->data.custom.backgroundColor,
             &n->data.custom.backgroundColor, sizeof(n->data.custom.backgroundColor)));
     if (!changed) return;
@@ -1846,6 +1897,7 @@ size_t render_damage(struct render_state *rs, struct render_box *out, size_t cap
 
 void render_set_paint(struct render_state *rs, struct paint *p, uint64_t generation) {
     if (rs->painter == p && rs->renderer_generation == generation) return;
+    render_snapshots_clear(rs);
     for (size_t i=0;i<rs->len;i++) {
         paint_texture_destroy(rs->nodes[i].texture);
         rs->nodes[i].texture = NULL;
@@ -1950,7 +2002,7 @@ int render_reconcile(struct render_state *rs, Clay_RenderCommandArray commands,
 			const struct render_shadow *style = render_shadow_of(cmd->renderData.custom.customData);
 			constraint = owner_constraint(rs, (void *)(uintptr_t)style->owner);
 			struct fade_value *value = fade_value(rs, style->owner_id);
-			presentation = value ? value->pose : (struct render_presentation){.scale = 1, .fade = 1};
+			presentation = value ? value->pose : render_owner_presentation(rs, style->owner);
 			rs->fade_factor = presentation.fade;
 			decoration = *cmd;
 			decoration.boundingBox = shadow_owner_box(
@@ -2160,7 +2212,7 @@ int render_reconcile(struct render_state *rs, Clay_RenderCommandArray commands,
 			abort();
 		}
 
-        if (n->draws && n->borrowed && hooks->reposition &&
+        if (n->draws && n->borrowed && !n->snapshot && hooks->reposition &&
                 (is_new || !box_pos_equal(n->box, cmd->boundingBox)))
             hooks->reposition(hooks->data, n->handle, cmd->boundingBox.x, cmd->boundingBox.y);
         if (n->borrowed) buffer_set_rounded(rs, n, cmd->boundingBox, rbox,
@@ -2243,16 +2295,23 @@ int render_reconcile(struct render_state *rs, Clay_RenderCommandArray commands,
 		else rs->fade_aliases[i] = rs->fade_aliases[--rs->fade_aliases_len];
 	}
 
+	for (size_t i = 0; i < rs->snapshots_len;) {
+		if (rs->snapshots[i].gen == rs->gen) i++;
+		else snapshot_remove(rs, i);
+	}
+
     (void)muts;
 	return rs->mutations;
 }
 
 void render_destroy(struct render_state *rs, const struct render_client_hooks *hooks) {
     render_finish(rs);
+    render_snapshots_clear(rs);
     while (rs->len) rnode_remove(rs, &rs->nodes[rs->len - 1], hooks);
     free(rs->constraints);
     free(rs->fades);
     free(rs->fade_aliases);
+    free(rs->snapshots);
     free(rs->nodes);
     free(rs->order);
     free(rs->build);
@@ -2440,7 +2499,8 @@ void render_walk(struct render_state *rs,
 		}
 		struct rnode *n = &rs->nodes[idx];
         struct render_node_view view = rnode_view(n);
-        if (n->borrowed && !hooks->resolve(hooks->data, n->handle))
+        if (n->borrowed && !hooks->resolve(hooks->data, n->handle)
+                && !snapshot_find(rs, n->handle))
             view.has_node = view.shown = false;
         fn(user, &view);
 	}
@@ -2530,16 +2590,67 @@ struct surface_pass {
     const struct rnode *record;
     struct paint *paint;
     struct wlr_surface *root;
+    struct wlr_surface *unmapping;
     const struct render_client_hooks *hooks;
     void *data;
     const struct render_draw_params *params;
+    bool drew;
 };
+
+static void draw_surface_quad(struct render_state *rs, const struct rnode *n,
+        struct paint *p, const struct render_draw_params *params,
+        struct paint_texture *texture, Clay_BoundingBox logical,
+        struct paint_box src, int transform, bool is_root, float surface_alpha) {
+    struct paint_box dst = presented_box(n, logical, params);
+    struct paint_box crop = presented_box(n, n->rbox, params);
+    float left = fmaxf(dst.x, crop.x), top = fmaxf(dst.y, crop.y);
+    struct paint_box visible = {left, top,
+        fminf(dst.x + dst.width, crop.x + crop.width) - left,
+        fminf(dst.y + dst.height, crop.y + crop.height) - top};
+    if (!target_intersects(visible, params)) return;
+    struct paint_texture_params draw = {
+        .texture = texture, .dst = dst, .src = src, .transform = transform,
+        .alpha = n->opacity * surface_alpha,
+    };
+    draw.mask = node_coverage(rs, n, p);
+    draw.mask_box = mask_presented(n, params);
+    if (n->mask_owner && !draw.mask) return;
+    draw.clips[draw.clips_len++].box = crop;
+    struct paint_clip root = {.box = presented_box(n, n->box, params)};
+    paint_radii(root.radii, n->data.custom.cornerRadius);
+    bool rounded = false;
+    for (int i = 0; i < 4; i++) {
+        root.radii[i] *= params->scale * n->presentation.scale;
+        rounded |= root.radii[i] > 0;
+    }
+    const struct clip_masks *masks = rnode_masks(rs, n);
+    for (size_t i = masks ? masks->len : 0; i > 0; i--) {
+        const struct clip_mask *mask = &masks->items[i - 1];
+        if (mask->path || !rounded_mask_hits(mask, n->rbox)) continue;
+        if (draw.clips_len == PAINT_CLIPS - (rounded ? 1 : 0)) { rs->clip_overflows++; break; }
+        struct paint_clip *clip = &draw.clips[draw.clips_len++];
+        clip->box = presented_box(n, mask->box, params);
+        paint_radii(clip->radii, mask->radii);
+        for (int j = 0; j < 4; j++) clip->radii[j] *= params->scale * n->presentation.scale;
+    }
+    draw.background_clips = draw.clips_len;
+    if (rounded && draw.clips_len < PAINT_CLIPS) draw.clips[draw.clips_len++] = root;
+    if (is_root && n->data.custom.backgroundColor.a > 0) {
+        float rgba[4];
+        clay_color_to_float(n->data.custom.backgroundColor, rgba);
+        draw.background = (struct paint_color){rgba[0], rgba[1], rgba[2], rgba[3]};
+        draw.alpha = n->opacity;
+        draw.surface_alpha = surface_alpha;
+    }
+    paint_texture(p, &draw);
+}
 
 static void draw_surface(struct wlr_surface *surface, int sx, int sy, void *data) {
     struct surface_pass *pass = data;
     const struct rnode *n = pass->record;
     const struct render_draw_params *params = pass->params;
-    if (!surface->mapped || !wlr_surface_has_buffer(surface)) return;
+    if ((!surface->mapped && surface != pass->unmapping)
+            || !wlr_surface_has_buffer(surface)) return;
     struct wlr_texture *texture = wlr_surface_get_texture(surface);
     if (!texture) return;
     Clay_BoundingBox logical = {n->box.x+sx-n->surface_origin.x,
@@ -2569,41 +2680,68 @@ static void draw_surface(struct wlr_surface *surface, int sx, int sy, void *data
     struct wlr_fbox source;
     wlr_surface_get_buffer_source_box(surface,&source);
     const struct wlr_alpha_modifier_surface_v1_state *alpha = wlr_alpha_modifier_v1_get_surface_state(surface);
-    struct paint_texture_params draw = {.texture=import,.dst=dst,
-        .src={source.x,source.y,source.width,source.height},.transform=wlr_output_transform_invert(surface->current.transform),
-        .alpha=n->opacity*(alpha ? alpha->multiplier : 1)};
-    draw.mask = node_coverage(rs, n, pass->paint);
-    draw.mask_box = mask_presented(n, params);
-    if (n->mask_owner && !draw.mask) return;
-    draw.clips[draw.clips_len++].box = crop;
-    struct paint_clip root = {.box=presented_box(n,n->box,params)};
-    paint_radii(root.radii,n->data.custom.cornerRadius);
-    bool rounded = false;
-    for (int i=0;i<4;i++) {
-        root.radii[i] *= params->scale*n->presentation.scale;
-        rounded |= root.radii[i] > 0;
-    }
-    const struct clip_masks *masks = rnode_masks(rs,n);
-    for (size_t i=masks ? masks->len : 0;i>0;i--) {
-        const struct clip_mask *mask = &masks->items[i-1];
-        if (mask->path || !rounded_mask_hits(mask,n->rbox)) continue;
-        if (draw.clips_len == PAINT_CLIPS - (rounded ? 1 : 0)) { rs->clip_overflows++; break; }
-        struct paint_clip *clip = &draw.clips[draw.clips_len++];
-        clip->box = presented_box(n,mask->box,params);
-        paint_radii(clip->radii,mask->radii);
-        for (int j=0;j<4;j++) clip->radii[j] *= params->scale*n->presentation.scale;
-    }
-    draw.background_clips = draw.clips_len;
-    if (rounded && draw.clips_len < PAINT_CLIPS) draw.clips[draw.clips_len++] = root;
-    if (surface == pass->root && n->data.custom.backgroundColor.a > 0) {
-        float rgba[4];
-        clay_color_to_float(n->data.custom.backgroundColor, rgba);
-        draw.background = (struct paint_color){rgba[0], rgba[1], rgba[2], rgba[3]};
-        draw.alpha = n->opacity;
-        draw.surface_alpha = alpha ? alpha->multiplier : 1;
-    }
-    paint_texture(pass->paint,&draw);
+    draw_surface_quad(rs, n, pass->paint, params, import, logical,
+        (struct paint_box){source.x, source.y, source.width, source.height},
+        wlr_output_transform_invert(surface->current.transform),
+        surface == pass->root, alpha ? alpha->multiplier : 1.0f);
+    pass->drew = true;
     if (pass->hooks && pass->hooks->drawn) pass->hooks->drawn(pass->data,n->handle,surface);
+}
+
+static void draw_snapshot(struct render_state *rs, const struct rnode *n,
+        struct paint *p, const struct render_draw_params *params,
+        const struct surface_snapshot *snap) {
+    Clay_BoundingBox logical = {n->box.x, n->box.y, snap->logical_w, snap->logical_h};
+    draw_surface_quad(rs, n, p, params, snap->texture, logical,
+        (struct paint_box){0, 0, (float)snap->tex_w, (float)snap->tex_h},
+        0, true, 1.0f);
+}
+
+bool render_snapshot_capture(struct render_state *rs, struct paint *p,
+        uint64_t handle, struct wlr_surface *surface, struct wlr_surface *unmapping,
+        float logical_w, float logical_h, struct render_surface_origin origin) {
+    if (!rs || !p || !handle || !surface || logical_w <= 0 || logical_h <= 0)
+        return false;
+    render_snapshot_remove(rs, handle);
+    int tex_w = render_device_len(0, (int)ceilf(logical_w), rs->scale);
+    int tex_h = render_device_len(0, (int)ceilf(logical_h), rs->scale);
+    if (tex_w <= 0 || tex_h <= 0) return false;
+    struct paint_target *target = paint_target_create(p, tex_w, tex_h);
+    if (!target) return false;
+    if (!paint_begin(p, paint_target_fbo(target), tex_w, tex_h, 0, NULL, 0)) {
+        paint_target_destroy(target);
+        return false;
+    }
+    paint_clear(p, (struct paint_color){0, 0, 0, 0});
+    struct rnode n = {.mask_scope = SIZE_MAX};
+    n.box = n.rbox = n.clip = (Clay_BoundingBox){0, 0, logical_w, logical_h};
+    n.opacity = 1;
+    n.presentation.scale = 1;
+    n.surface_origin = origin;
+    struct render_draw_params params = {.scale = rs->scale, .width = tex_w, .height = tex_h};
+    size_t imports_base = rs->imports_len;
+    struct surface_pass pass = {rs, &n, p, surface, unmapping, NULL, NULL, &params, false};
+    wlr_surface_for_each_surface(surface, draw_surface, &pass);
+    bool ok = paint_end(p);
+    for (size_t i = imports_base; i < rs->imports_len; i++)
+        paint_texture_destroy(rs->imports[i]);
+    rs->imports_len = imports_base;
+    if (!ok || !pass.drew) {
+        paint_target_destroy(target);
+        return false;
+    }
+    struct paint_texture *texture = paint_target_take_texture(target);
+    if (!texture) return false;
+    if (rs->snapshots_len == rs->snapshots_cap) {
+        rs->snapshots_cap = rs->snapshots_cap ? rs->snapshots_cap * 2 : 4;
+        p_realloc(&rs->snapshots, rs->snapshots_cap);
+    }
+    rs->snapshots[rs->snapshots_len++] = (struct surface_snapshot){
+        .handle = handle, .texture = texture,
+        .logical_w = logical_w, .logical_h = logical_h,
+        .tex_w = tex_w, .tex_h = tex_h, .gen = rs->gen,
+    };
+    return true;
 }
 
 void render_finish(struct render_state *rs) {
@@ -2623,8 +2761,11 @@ void render_draw(struct render_state *rs, struct paint *p,
         if (n->borrowed) {
             struct wlr_surface *surface = hooks->resolve(hooks->data,n->handle);
             if (surface) {
-                struct surface_pass pass = {rs,n,p,surface,hooks,data,params};
+                struct surface_pass pass = {rs,n,p,surface,NULL,hooks,data,params,false};
                 wlr_surface_for_each_surface(surface,draw_surface,&pass);
+            } else if (p) {
+                struct surface_snapshot *snap = snapshot_find(rs, n->handle);
+                if (snap) draw_snapshot(rs, n, p, params, snap);
             }
             continue;
         }
@@ -2700,6 +2841,6 @@ void render_draw_surface(struct render_state *rs, struct paint *p,
     n.surface_origin = origin;
     n.data.custom.cornerRadius = (Clay_CornerRadius){radii[0], radii[1], radii[3], radii[2]};
     struct render_draw_params params = {.scale = 1, .width = width, .height = height};
-    struct surface_pass pass = {rs, &n, p, surface, NULL, NULL, &params};
+    struct surface_pass pass = {rs, &n, p, surface, NULL, NULL, NULL, &params, false};
     wlr_surface_for_each_surface(surface, draw_surface, &pass);
 }

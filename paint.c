@@ -34,7 +34,7 @@ struct paint_texture {
 };
 
 struct paint_mask { GLuint id; };
-struct paint_target { GLuint fbo, texture; };
+struct paint_target { GLuint fbo, texture; int width, height; };
 
 static bool has_extension(const char *extensions, const char *name) {
     if (!extensions) return false;
@@ -340,6 +340,8 @@ struct paint_target *paint_target_create(struct paint *p, int width, int height)
     if (!p || p->lost || p->active || width <= 0 || height <= 0) return NULL;
     struct paint_target *t = calloc(1, sizeof(*t));
     if (!t) return NULL;
+    t->width = width;
+    t->height = height;
     glGenTextures(1, &t->texture);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, t->texture);
@@ -363,6 +365,19 @@ void paint_target_destroy(struct paint_target *t) {
     glDeleteFramebuffers(1, &t->fbo);
     glDeleteTextures(1, &t->texture);
     free(t);
+}
+
+struct paint_texture *paint_target_take_texture(struct paint_target *t) {
+    if (!t) return NULL;
+    struct paint_texture *tex = calloc(1, sizeof(*tex));
+    if (!tex) {
+        paint_target_destroy(t);
+        return NULL;
+    }
+    *tex = (struct paint_texture){t->texture, GL_TEXTURE_2D, t->width, t->height, true, true};
+    glDeleteFramebuffers(1, &t->fbo);
+    free(t);
+    return tex;
 }
 
 unsigned int paint_target_fbo(const struct paint_target *t) {

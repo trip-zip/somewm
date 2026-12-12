@@ -70,6 +70,9 @@ void paint_destroy(struct paint *p);
  * the caller's current context, destroyed before the renderer. */
 struct paint_target *paint_target_create(struct paint *p, int width, int height);
 void paint_target_destroy(struct paint_target *t);
+/* Detaches the target's color texture as an owned paint_texture and destroys
+ * the framebuffer. Consumes t on both success and failure. */
+struct paint_texture *paint_target_take_texture(struct paint_target *t);
 /* The framebuffer id for paint_begin and paint_readback. */
 unsigned int paint_target_fbo(const struct paint_target *t);
 

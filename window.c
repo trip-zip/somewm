@@ -18,6 +18,7 @@
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_session_lock_v1.h>
+#include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
@@ -1924,6 +1925,8 @@ unmapnotify(struct wl_listener *listener, void *data)
 		return;
 	}
 
+	declare_client_close_capture(c, client_has_surface(c) ? client_surface(c) : NULL, false);
+
 	some_event_queue_global(SIG_CLIENT_UNMAP);
 
 	client_destroy_toplevel_handle(c);
@@ -1997,7 +2000,7 @@ struct surface_output {
 
 struct tracked_surface {
     struct wlr_surface *surface;
-    struct wl_listener commit, destroy;
+    struct wl_listener commit, unmap, destroy;
     struct wl_list outputs, link;
 };
 
@@ -2020,6 +2023,23 @@ static void surface_committed(struct wl_listener *listener, void *data)
         if (m->wlr_output->enabled) wlr_output_schedule_frame(m->wlr_output);
 }
 
+static void surface_unmapped(struct wl_listener *listener, void *data)
+{
+    struct tracked_surface *t = wl_container_of(listener, t, unmap);
+    if (!globalconf_L) return;
+    struct wlr_subsurface *sub = wlr_subsurface_try_from_wlr_surface(t->surface);
+    if (!sub) return;
+    struct wlr_surface *root = wlr_surface_get_root_surface(t->surface);
+    if (!root || !root->mapped) return;
+    foreach(item, globalconf.clients) {
+        Client *c = *item;
+        if (client_has_surface(c) && client_surface(c) == root) {
+            declare_client_close_capture(c, t->surface, true);
+            break;
+        }
+    }
+}
+
 static void surface_destroyed(struct wl_listener *listener, void *data)
 {
     struct tracked_surface *t = wl_container_of(listener, t, destroy);
@@ -2032,6 +2052,7 @@ static void surface_destroyed(struct wl_listener *listener, void *data)
     }
     wl_list_remove(&t->link);
     wl_list_remove(&t->commit.link);
+    wl_list_remove(&t->unmap.link);
     wl_list_remove(&t->destroy.link);
     free(t);
 }
@@ -2043,6 +2064,7 @@ static void surface_created(struct wl_listener *listener, void *data)
     wl_list_init(&t->outputs);
     wl_list_insert(&tracked_surfaces, &t->link);
     LISTEN(&t->surface->events.commit, &t->commit, surface_committed);
+    LISTEN(&t->surface->events.unmap, &t->unmap, surface_unmapped);
     LISTEN(&t->surface->events.destroy, &t->destroy, surface_destroyed);
 }
 
@@ -2206,8 +2228,9 @@ bool window_surface_visible(struct wlr_surface *surface)
 
 static bool hook_skip(void *data, uint64_t handle, bool skip_cursor, bool wallpaper)
 {
-    enum declare_kind kind;
-    declare_handle_get(handle, &kind);
+    enum declare_kind kind = 0;
+    if (!declare_handle_get(handle, &kind))
+        return false;
     return (skip_cursor && kind == DECLARE_KIND_CURSOR)
         || (wallpaper && kind == DECLARE_KIND_WALLPAPER);
 }
