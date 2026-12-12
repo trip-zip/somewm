@@ -21,6 +21,9 @@ All notable changes to somewm will be documented in this file.
 - A config that scans `.desktop` files at startup, or uses lgi's
   `Gio.Async`, no longer ends the session at random with
   `attempt to call a number value` under LuaJIT.
+- A focused window moved to another screen with `c:move_to_screen()`
+  keeps the focus. Before, a window already on that screen took the
+  focus and the moved window was marked urgent.
 
 ## [1.4.7] - 2026-10-28
 
