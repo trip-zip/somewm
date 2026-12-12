@@ -242,10 +242,12 @@ struct render_presentation render_carrier_decode(Clay_Color color)
         wlr_log(WLR_ERROR, "unsupported overlay tint");
         abort();
     }
-    /* Clay rounds blue and alpha separately, so near rest b / a can pass 5. */
+    /* Red holds scale reduction, green holds fade reduction, alpha is
+     * max(r, g) so Clay drops the command once both settle to zero, and
+     * blue holds anchor * alpha. Near rest b / a can pass 5 from rounding. */
     return (struct render_presentation){
-        .scale = color.r > 0 ? 1 - color.a : 1,
-        .fade = color.g > 0 ? 1 - color.a : 1,
+        .scale = 1 - color.r,
+        .fade = 1 - color.g,
         .anchor = color.a > 0 ? lroundf(fminf(color.b / color.a, 5)) : 0,
     };
 }

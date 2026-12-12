@@ -536,16 +536,21 @@ end
 local function is_scale(word) return word:sub(1, 5) == "scale" end
 local entrance_keys = {"enter", "exit"}
 
--- An enter or exit value without its scale words: the value itself when it
--- has none, nil when nothing is left.
+-- An enter or exit value without its scale words or scale key: the value
+-- itself when it has none, nil when nothing is left.
 local function without_scale(value)
     if type(value) == "string" then return not is_scale(value) and value or nil end
     local kept, dropped = {}, false
     for _, word in ipairs(value) do
         if is_scale(word) then dropped = true else kept[#kept + 1] = word end
     end
+    for k, v in pairs(value) do
+        if type(k) ~= "number" then
+            if k == "scale" then dropped = true else kept[k] = v end
+        end
+    end
     if not dropped then return value end
-    return kept[1] and kept or nil
+    return next(kept) ~= nil and kept or nil
 end
 
 -- A scale word is drawn for a client or a wibox, never for one widget. The

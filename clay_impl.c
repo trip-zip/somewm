@@ -275,20 +275,55 @@ clay_active_transitions(uint32_t *ids, size_t cap)
     return len;
 }
 
+static int32_t enter_cursor;
+
 void
 clay_entrances_first(void)
 {
     Clay_Context *context = Clay_GetCurrentContext();
     Clay__TransitionDataInternal *records = context->transitionDatas.internalArray;
     int32_t first = 0;
+    enter_cursor = 0;
     for (int32_t i = 0; i < context->transitionDatas.length; i++) {
         Clay_LayoutElementHashMapItem *item = Clay__GetHashMapItem(records[i].elementId);
-        if (!item->appearedThisFrame || !records[i].elementThisFrame->config.transition.enter.setInitialState)
+        if (item->generation != context->generation + 1 || !item->appearedThisFrame
+                || !item->layoutElement || !item->layoutElement->config.transition.handler
+                || !item->layoutElement->config.transition.enter.setInitialState)
             continue;
         Clay__TransitionDataInternal entering = records[i];
         memmove(&records[first + 1], &records[first], (size_t)(i - first) * sizeof(*records));
         records[first++] = entering;
     }
+}
+
+uint32_t
+clay_entering_id(void)
+{
+    Clay_Context *context = Clay_GetCurrentContext();
+    while (enter_cursor < context->transitionDatas.length) {
+        Clay__TransitionDataInternal *record = &context->transitionDatas.internalArray[enter_cursor++];
+        Clay_LayoutElementHashMapItem *item = Clay__GetHashMapItem(record->elementId);
+        Clay_LayoutElementHashMapItem *parent = Clay__GetHashMapItem(record->parentId);
+        Clay_TransitionElementConfig *tr = &record->elementThisFrame->config.transition;
+        if (item->appearedThisFrame && tr->enter.setInitialState
+                && !(parent->appearedThisFrame
+                    && tr->enter.trigger == CLAY_TRANSITION_ENTER_SKIP_ON_FIRST_PARENT_FRAME))
+            return record->elementId;
+    }
+    return 0;
+}
+
+uint32_t
+clay_exiting_id(void)
+{
+    Clay_Context *context = Clay_GetCurrentContext();
+    for (int32_t i = 0; i < context->transitionDatas.length; i++) {
+        Clay__TransitionDataInternal *record = &context->transitionDatas.internalArray[i];
+        if (record->state != CLAY_TRANSITION_STATE_EXITING) continue;
+        Clay_LayoutElementHashMapItem *item = Clay__GetHashMapItem(record->elementId);
+        if (item->generation <= context->generation) return record->elementId;
+    }
+    return 0;
 }
 
 void

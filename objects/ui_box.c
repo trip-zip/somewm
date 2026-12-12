@@ -304,11 +304,14 @@ ui_box_transition(lua_State *L, struct node *box, bool off,
 	lua_getfield(L, -1, "transition");
 	widget_read_transition_table(L, -1, out, true);
 	lua_pop(L, 1);
+	uint16_t effect_props = widget_transition_properties(out->enter.state | out->exit.state);
 	lua_getfield(L, -1, "x");
-	if (!lua_toboolean(L, -1)) out->properties &= ~CLAY_TRANSITION_PROPERTY_X;
+	if (!lua_toboolean(L, -1) && !(effect_props & CLAY_TRANSITION_PROPERTY_X))
+		out->properties &= ~CLAY_TRANSITION_PROPERTY_X;
 	lua_pop(L, 1);
 	lua_getfield(L, -1, "y");
-	if (!lua_toboolean(L, -1)) out->properties &= ~CLAY_TRANSITION_PROPERTY_Y;
+	if (!lua_toboolean(L, -1) && !(effect_props & CLAY_TRANSITION_PROPERTY_Y))
+		out->properties &= ~CLAY_TRANSITION_PROPERTY_Y;
 	lua_settop(L, top);
 }
 

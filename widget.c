@@ -406,14 +406,18 @@ read_transition_properties(lua_State *L, int idx, struct widget_transition *tr)
 
 static const char *const transition_words[] = {
     "none", "grow", "slide_left", "slide_right", "slide_up", "slide_down", "fade",
-    "scale", "scale_top", "scale_bottom", "scale_left", "scale_right" };
+    "scale", "scale_top", "scale_bottom", "scale_left", "scale_right",
+    "opacity", "offset" };
+#define TRANSITION_WORD_COUNT 12
+#define TRANSITION_CONFLICT_OPACITY 12
+#define TRANSITION_CONFLICT_OFFSET 13
 
 static int
 transition_word(lua_State *L, int idx)
 {
     const char *word = lua_type(L, idx) == LUA_TSTRING ? lua_tostring(L, idx) : NULL;
     if (word && !strcmp(word, "collapse")) return 1;
-    for (size_t i = 0; word && i < sizeof(transition_words) / sizeof(transition_words[0]); i++)
+    for (size_t i = 0; word && i < TRANSITION_WORD_COUNT; i++)
         if (!strcmp(word, transition_words[i])) return i;
     return -1;
 }
@@ -448,35 +452,80 @@ transition_conflict(lua_State *L, int list, enum key key, int kept, int refused)
 }
 
 static bool
-read_transition_state(lua_State *L, int idx, enum key key, uint16_t *out, bool warn)
+read_transition_state(lua_State *L, int idx, enum key key, struct widget_transition_effect *out, bool warn)
 {
+    memset(out, 0, sizeof(*out));
     getfield(L, idx, key);
     int list = lua_gettop(L);
     if (lua_isnil(L, list) || (lua_isboolean(L, list) && !lua_toboolean(L, list))) {
-        *out = 0;
         lua_pop(L, 1);
         return true;
     }
-    bool array = lua_istable(L, list), ok = true;
-    size_t count = array ? luaA_rawlen(L, list) : 1;
-    if (array) {
-        size_t entries = 0;
-        lua_pushnil(L);
-        while (lua_next(L, list)) {
-            double index = lua_tonumber(L, -2);
-            ok = ok && lua_type(L, -2) == LUA_TNUMBER && index >= 1
-                && index <= count && index == floor(index);
-            entries++;
-            lua_pop(L, 1);
-        }
-        ok = ok && count > 0 && entries == count;
+    if (!lua_istable(L, list)) {
+        int word = transition_word(L, list);
+        lua_pop(L, 1);
+        if (word < 0) return false;
+        out->state = word == 0 ? WIDGET_TRANSITION_NONE : (uint16_t)(1 << (word - 1));
+        if (out->state & WIDGET_TRANSITION_FADE) out->fade_delta = 1.0f;
+        if (out->state & WIDGET_TRANSITION_SCALES) out->scale_delta = 1.0f;
+        return true;
     }
+    bool ok = true, has_opacity = false, has_scale = false, has_offset = false;
+    float opacity_val = 0.0f, scale_val = 0.0f, offset_x = 0.0f, offset_y = 0.0f;
+    size_t count = luaA_rawlen(L, list), array_entries = 0;
+    lua_pushnil(L);
+    while (lua_next(L, list)) {
+        if (lua_type(L, -2) == LUA_TNUMBER) {
+            double index = lua_tonumber(L, -2);
+            ok = ok && index >= 1 && index <= count && index == floor(index);
+            array_entries++;
+        } else if (lua_type(L, -2) == LUA_TSTRING) {
+            const char *name = lua_tostring(L, -2);
+            if (!strcmp(name, "opacity")) {
+                double v = lua_tonumber(L, -1);
+                ok = ok && lua_type(L, -1) == LUA_TNUMBER && isfinite(v) && v >= 0.0 && v <= 1.0;
+                has_opacity = true;
+                opacity_val = (float)v;
+            } else if (!strcmp(name, "scale")) {
+                double v = lua_tonumber(L, -1);
+                ok = ok && lua_type(L, -1) == LUA_TNUMBER && isfinite(v) && v >= 0.0 && v <= 1.0;
+                has_scale = true;
+                scale_val = (float)v;
+            } else if (!strcmp(name, "offset")) {
+                if (lua_istable(L, -1)) {
+                    int ot = lua_gettop(L);
+                    size_t ocount = 0;
+                    lua_pushnil(L);
+                    while (lua_next(L, ot)) {
+                        const char *axis = lua_type(L, -2) == LUA_TSTRING ? lua_tostring(L, -2) : NULL;
+                        double v = lua_tonumber(L, -1);
+                        bool valid_axis = axis && lua_type(L, -1) == LUA_TNUMBER && isfinite(v);
+                        if (valid_axis && !strcmp(axis, "x")) offset_x = (float)v;
+                        else if (valid_axis && !strcmp(axis, "y")) offset_y = (float)v;
+                        else ok = false;
+                        ocount++;
+                        lua_pop(L, 1);
+                    }
+                    ok = ok && ocount > 0;
+                    has_offset = true;
+                } else {
+                    ok = false;
+                }
+            } else {
+                ok = false;
+            }
+        } else {
+            ok = false;
+        }
+        lua_pop(L, 1);
+    }
+    ok = ok && array_entries == count && (count > 0 || has_opacity || has_scale || has_offset);
     int first = -1, slide = -1, size = -1;
-    *out = 0;
+    bool has_fade_word = false;
     for (size_t i = 1; ok && i <= count; i++) {
-        if (array) lua_rawgeti(L, list, i);
+        lua_rawgeti(L, list, i);
         int word = transition_word(L, -1);
-        if (array) lua_pop(L, 1);
+        lua_pop(L, 1);
         if (word < 0) { ok = false; break; }
         bool position = word >= 2 && word <= 5;
         bool sizing = word == 1 || word >= 7;
@@ -490,9 +539,65 @@ read_transition_state(lua_State *L, int idx, enum key key, uint16_t *out, bool w
         if (first < 0) first = word;
         if (position) slide = word;
         if (sizing) size = word;
-        if (word) *out |= 1 << (word - 1);
+        if (word == 6) has_fade_word = true;
+        if (word) out->state |= 1 << (word - 1);
     }
-    if (first == 0) *out = WIDGET_TRANSITION_NONE;
+    if (ok) {
+        if (has_opacity) {
+            if (first == 0) {
+                if (warn) transition_conflict(L, list, key, 0, TRANSITION_CONFLICT_OPACITY);
+            } else {
+                float delta = 1.0f - opacity_val;
+                if (delta > 0.0f) {
+                    out->state |= WIDGET_TRANSITION_FADE;
+                    out->fade_delta = delta;
+                } else {
+                    out->state &= ~WIDGET_TRANSITION_FADE;
+                    out->fade_delta = 0.0f;
+                }
+            }
+        } else if (has_fade_word && first != 0) {
+            out->fade_delta = 1.0f;
+        }
+        if (has_scale) {
+            if (first == 0) {
+                if (warn) transition_conflict(L, list, key, 0, 7);
+            } else if (size == 1) {
+                if (warn) transition_conflict(L, list, key, 1, 7);
+            } else {
+                float delta = 1.0f - scale_val;
+                if (delta > 0.0f) {
+                    if (size < 0) out->state |= WIDGET_TRANSITION_SCALE;
+                    out->scale_delta = delta;
+                } else {
+                    out->state &= ~WIDGET_TRANSITION_SCALES;
+                    out->scale_delta = 0.0f;
+                }
+            }
+        } else if (size >= 7 && first != 0) {
+            out->scale_delta = 1.0f;
+        }
+        if (has_offset) {
+            if (first == 0) {
+                if (warn) transition_conflict(L, list, key, 0, TRANSITION_CONFLICT_OFFSET);
+            } else if (slide >= 0) {
+                if (warn) transition_conflict(L, list, key, slide, TRANSITION_CONFLICT_OFFSET);
+            } else {
+                if (offset_x != 0.0f) {
+                    out->state |= WIDGET_TRANSITION_OFFSET_X;
+                    out->offset[0] = offset_x + 0.0f;
+                }
+                if (offset_y != 0.0f) {
+                    out->state |= WIDGET_TRANSITION_OFFSET_Y;
+                    out->offset[1] = offset_y + 0.0f;
+                }
+            }
+        }
+        if (first == 0 || out->state == 0) {
+            memset(out, 0, sizeof(*out));
+            out->state = WIDGET_TRANSITION_NONE;
+        }
+    }
     lua_pop(L, 1);
     return ok;
 }
@@ -501,6 +606,8 @@ uint16_t
 widget_transition_properties(uint16_t state)
 {
     return ((state & WIDGET_TRANSITION_SLIDE) ? CLAY_TRANSITION_PROPERTY_POSITION : 0)
+        | ((state & WIDGET_TRANSITION_OFFSET_X) ? CLAY_TRANSITION_PROPERTY_X : 0)
+        | ((state & WIDGET_TRANSITION_OFFSET_Y) ? CLAY_TRANSITION_PROPERTY_Y : 0)
         | ((state & WIDGET_TRANSITION_GROW) ? CLAY_TRANSITION_PROPERTY_DIMENSIONS : 0)
         | ((state & (WIDGET_TRANSITION_FADE | WIDGET_TRANSITION_SCALES)) ? CLAY_TRANSITION_PROPERTY_OVERLAY_COLOR : 0);
 }
@@ -519,8 +626,8 @@ read_transition_fields(lua_State *L, int t, struct widget_transition *tr, bool w
         && read_transition_easing(L, t, tr)
         && read_transition_properties(L, t, tr)
         && read_option(L, t, KEY_exit_order, orders, 3, &tr->exit_order)
-        && read_transition_state(L, t, KEY_enter, &tr->enter_state, warn)
-        && read_transition_state(L, t, KEY_exit, &tr->exit_state, warn)
+        && read_transition_state(L, t, KEY_enter, &tr->enter, warn)
+        && read_transition_state(L, t, KEY_exit, &tr->exit, warn)
         && read_transition_state(L, t, KEY_tag_exit, &tr->tag_exit, warn);
     if (ok) {
         getfield(L, t, KEY_occurrence);
@@ -533,9 +640,9 @@ read_transition_fields(lua_State *L, int t, struct widget_transition *tr, bool w
     getfield(L, t, KEY_properties);
     bool implicit = lua_isnil(L, -1);
     lua_pop(L, 1);
-    if (implicit && ((tr->enter_state | tr->exit_state) & ~WIDGET_TRANSITION_NONE))
+    if (implicit && ((tr->enter.state | tr->exit.state) & ~WIDGET_TRANSITION_NONE))
         tr->properties = 0;
-    uint16_t properties = widget_transition_properties(tr->enter_state | tr->exit_state);
+    uint16_t properties = widget_transition_properties(tr->enter.state | tr->exit.state);
     if (!implicit) properties &= ~CLAY_TRANSITION_PROPERTY_DIMENSIONS;
     tr->properties |= properties;
     return ok;
@@ -550,9 +657,9 @@ read_transition_fields(lua_State *L, int t, struct widget_transition *tr, bool w
 static void
 read_transition_or_none(lua_State *L, int t, struct widget_transition *tr, bool warn)
 {
-    *tr = (struct widget_transition){0};
+    memset(tr, 0, sizeof(*tr));
     if (read_transition_fields(L, t, tr, warn)) return;
-    *tr = (struct widget_transition){0};
+    memset(tr, 0, sizeof(*tr));
     luaA_warn(L, "transition: a setting could not be read, so nothing animates");
 }
 

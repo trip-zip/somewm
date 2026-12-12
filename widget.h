@@ -119,11 +119,18 @@ enum widget_easing {
 
 #define WIDGET_EASING_LUT_SIZE 65
 
+struct widget_transition_effect {
+    float fade_delta;
+    float scale_delta;
+    float offset[2];
+    uint16_t state;
+};
+
 struct widget_transition {
     bool enabled;
     bool fg_transition;
     bool opacity_transition;
-    uint16_t enter_state, exit_state, tag_exit;
+    struct widget_transition_effect enter, exit, tag_exit;
     uint8_t exit_order;
     uint8_t easing;
     uint16_t lut_id;
@@ -294,6 +301,9 @@ enum widget_transition_state {
     WIDGET_TRANSITION_SCALE_BOTTOM = 256, WIDGET_TRANSITION_SCALE_LEFT = 512,
     WIDGET_TRANSITION_SCALE_RIGHT = 1024,
     WIDGET_TRANSITION_SCALES = 1984,
+    WIDGET_TRANSITION_OFFSET_X = 4096,
+    WIDGET_TRANSITION_OFFSET_Y = 8192,
+    WIDGET_TRANSITION_OFFSET = 12288,
 };
 uint16_t widget_transition_properties(uint16_t state);
 void widget_read_transition_table(lua_State *L, int idx, struct widget_transition *transition, bool warn);

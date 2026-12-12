@@ -27,6 +27,8 @@ void clay_clip_restore(void);
 void clay_clip_release(void);
 /* Read a non-text element in the current declaration, without solving it. */
 void clay_entrances_first(void);
+uint32_t clay_entering_id(void);
+uint32_t clay_exiting_id(void);
 void *clay_transition_record(Clay_TransitionCallbackArguments *arguments, uint32_t *id);
 bool clay_transition_target_box(Clay_ElementId id, Clay_BoundingBox *out);
 size_t clay_active_transitions(uint32_t *ids, size_t cap);
