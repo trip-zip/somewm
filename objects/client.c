@@ -1858,55 +1858,22 @@ client_set_class_instance(lua_State *L, int cidx, const char *class, const char 
  * Array-Based Visibility (AwesomeWM Pure Implementation)
  * ======================================================================== */
 
-/** Check if client is visible on selected tags
- * Pure AwesomeWM implementation using tag arrays without bitmasks.
- * Iterates through all tags and checks if:
- * 1. Tag is selected
- * 2. Tag belongs to client's screen
- * 3. Client is in tag's clients array
+/** Check if a client is tagged with a selected tag, on any screen.
+ * A client that changed screen keeps its old screen's tags until awful.tag
+ * replaces them in a delayed call, and stays visible until then.
  *
  * \param c The client to check
- * \return true if client is visible, false otherwise
+ * \return true if the client is sticky or on a selected tag
  */
 bool
 client_on_selected_tags(client_t *c)
 {
-    screen_t *client_screen;
-    lua_State *L;
-
     if(c->sticky)
         return true;
 
-    /* The client screen is authoritative.  A fake screen created with
-     * screen.fake_add() intentionally has no physical Monitor pointer, so
-     * recovering the screen through c->mon incorrectly maps fake clients to
-     * the physical screen (or leaves them invisible).  Keep the monitor
-     * lookup only as a compatibility fallback for clients during early
-     * management, before c->screen has been assigned. */
-    client_screen = c->screen;
-    if(!client_screen && c->mon) {
-        L = globalconf_get_lua_State();
-        client_screen = luaA_screen_get_by_monitor(L, c->mon);
-    }
-    if(!client_screen)
-        return false;
-
-    /* Iterate all tags, check if selected and contains this client */
-    for(int i = 0; i < globalconf.tags.len; i++) {
-        tag_t *tag = globalconf.tags.tab[i];
-
-        /* Skip tags not on this client's screen */
-        if(tag->screen != client_screen)
-            continue;
-
-        /* Skip unselected tags */
-        if(!tag->selected)
-            continue;
-
-        /* Check if client is in this tag's client array */
-        if(is_client_tagged(c, tag))
+    foreach(tag, globalconf.tags)
+        if((*tag)->selected && is_client_tagged(c, *tag))
             return true;
-    }
 
     return false;
 }
