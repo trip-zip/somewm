@@ -30,9 +30,8 @@ local invalid = {
 local invalid_on_a_wibox = {
     {'properties word', function() return {duration = 2, enter = 'fade', properties = 'shininess'} end},
     {'unknown key', function() return {duration = 2, enter = 'fade', wobble = 3} end},
-    {'visible beside flat keys', function()
-        return {visible = {duration = 2, enter = 'fade'}, duration = 2, enter = 'grow'}
-    end},
+    {'stagger', function() return {duration = 2, enter = 'fade', stagger = 0.1} end},
+    {'flat tag_duration', function() return {duration = 2, enter = 'fade', tag_duration = 1} end},
 }
 
 runner.run_async(function()
@@ -56,6 +55,27 @@ runner.run_async(function()
     async.sleep(0.4)
     local mid = red(450, 240)
     assert(mid > 20 and mid < 235, 'a valid wibox policy did not fade in: red=' .. mid)
+    panel.animation = nil
+    panel.visible = false
+    async.sleep(0.2)
+    -- Flat settings merge with visible, and visible wins on the same key.
+    panel.animation = {duration = 2, easing = 'linear', enter = 'grow', visible = {enter = 'fade'}}
+    panel.visible = true
+    async.sleep(0.4)
+    local merged_mid = red(450, 240)
+    assert(merged_mid > 20 and merged_mid < 235,
+        'visible beside flat keys did not merge and fade in: red=' .. merged_mid)
+    panel.animation = nil
+    panel.visible = false
+    async.sleep(0.2)
+    -- v2.1.2 ignored keys inside visible warn once and keep the rest of the policy.
+    panel.animation = {visible = {duration = 2, enter = 'fade', easing = 'linear',
+        tag_duration = 1, tag_exit = 'fade'}}
+    panel.visible = true
+    async.sleep(0.4)
+    local compat_mid = red(450, 240)
+    assert(compat_mid > 20 and compat_mid < 235,
+        'visible with v2.1.2 ignored keys did not fade in: red=' .. compat_mid)
     panel.animation = nil
     panel.visible = false
     async.sleep(0.2)

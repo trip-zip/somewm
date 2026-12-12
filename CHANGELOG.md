@@ -9,7 +9,7 @@ All notable changes to somewm will be documented in this file.
 - `.animation` takes `easing` (`"ease_out"`, `"ease_in"`, `"ease_in_out"`, `"linear"`, a cubic bezier `{x1, y1, x2, y2}` or a function) and `delay`. `stagger` delays each child of a layout, or each tiled client, a step more than the one before.
 - Clients, wiboxes, widgets and `ui.box` emit `animation::start` and `animation::end` around each change they animate, also when reduced motion makes the change instant.
 - Widgets animate `position`, `fg` and `opacity`, and take `enter` and `exit` effects.
-- `.animation = {duration = 0.2, enter = "fade", exit = "fade"}` works on clients, wiboxes, widgets and `ui.box`.
+- `.animation = {duration = 0.2, enter = "fade", exit = "fade"}` works on clients, wiboxes, widgets and `ui.box`. `properties` accepts `"geometry"` for `"box"` on all four and `"bg"` for `"background"` on clients and wiboxes.
 - `beautiful.animation_panel_*` and `beautiful.animation_widget_*` set the animation defaults for wiboxes and for widgets.
 - `somewm.animation.reduced_motion` follows the desktop's reduced-motion setting. Assign `true` or `false` to override it.
 - `client.content_background_color` sets the color behind rounded content independently of the border color.

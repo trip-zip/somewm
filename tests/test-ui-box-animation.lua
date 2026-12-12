@@ -107,8 +107,9 @@ runner.run_async(function()
     b.animation = false
     b.width = 160
     async.sleep(.1)
-    -- A flat duration, position and box each ease both x and y.
-    for _, policy in ipairs {{duration=seconds}, {position=seconds}, {box=seconds}} do
+    -- A flat duration, position, box and geometry each ease both x and y.
+    for _, policy in ipairs {{duration=seconds}, {position=seconds}, {box=seconds},
+            {duration=seconds, properties='geometry'}} do
         b.animation = false
         b.x,b.y = 40,40
         async.sleep(.15)

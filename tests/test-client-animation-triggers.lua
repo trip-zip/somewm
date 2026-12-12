@@ -101,6 +101,19 @@ runner.run_async(function()
     async.sleep(.5)
     exact(c, target)
     beautiful.animation_layout_duration = 0
+    c.animation = {duration = .6, properties = 'geometry'}
+    assert(c.animation.properties == 'geometry', 'client did not preserve geometry property word')
+    t.gap = 20
+    async.sleep(.15)
+    local geom_middle = box(c)
+    assert(geom_middle[3] > inset[3] and geom_middle[3] < target[3],
+        'properties = "geometry" did not ease client frame: ' .. table.concat(geom_middle, ','))
+    async.sleep(.6)
+    exact(c, inset)
+    c.animation = nil
+    t.gap = 0
+    async.sleep(.05)
+    exact(c, target)
     other.minimized = false
     local policy_changes = 0
     c:connect_signal('property::animation', function() policy_changes = policy_changes + 1 end)

@@ -168,7 +168,7 @@ local seen = setmetatable({}, {__mode = "k"})
 -- @beautiful beautiful.animation_appear_duration
 -- @tparam[opt=nil] number animation_appear_duration
 
---- A client closing, in seconds; needs an entrance from
+--- A client closing, in seconds; needs an exit from
 -- `animation_disappear` or `c.animation.disappear`.
 -- @beautiful beautiful.animation_disappear_duration
 -- @tparam[opt=nil] number animation_disappear_duration
@@ -208,17 +208,32 @@ local seen = setmetatable({}, {__mode = "k"})
 -- @beautiful beautiful.animation_delay
 -- @tparam[opt=0] number animation_delay
 
+--- Per-trigger easing curve, overriding `animation_easing` for `<trigger>`
+-- (`layout`, `maximize`, `floating`, `focus`, `appear`, `disappear` or `tag`).
+-- @beautiful beautiful.animation_<trigger>_easing
+-- @tparam[opt=nil] string|table|function animation_<trigger>_easing
+
+--- Per-trigger delay in seconds, overriding `animation_delay` for `<trigger>`
+-- (`layout`, `maximize`, `floating`, `focus`, `appear`, `disappear` or `tag`).
+-- @beautiful beautiful.animation_<trigger>_delay
+-- @tparam[opt=nil] number animation_<trigger>_delay
+
 --- Extra delay in seconds per child of a layout.
 -- @beautiful beautiful.animation_stagger
 -- @tparam[opt=0] number animation_stagger
 
 --- Default animation settings for panels (wiboxes, drawins, popups).
+-- `animation_panel` sets both enter and exit when their specific keys are unset.
+-- @beautiful beautiful.animation_panel
+-- @tparam[opt=nil] string|table animation_panel
 -- @beautiful beautiful.animation_panel_duration
 -- @tparam[opt=nil] number animation_panel_duration
 -- @beautiful beautiful.animation_panel_enter
 -- @tparam[opt=nil] string|table animation_panel_enter
 -- @beautiful beautiful.animation_panel_exit
 -- @tparam[opt=nil] string|table animation_panel_exit
+-- @beautiful beautiful.animation_panel_properties
+-- @tparam[opt=nil] string|table animation_panel_properties
 -- @beautiful beautiful.animation_panel_easing
 -- @tparam[opt=nil] string|table|function animation_panel_easing
 -- @beautiful beautiful.animation_panel_delay
@@ -295,8 +310,13 @@ function animation.duration(object, trigger, policy)
     if duration == nil then
         if field == false then
             duration = 0
-        elseif type(field) == "table" and type(field[trigger]) == "number" then
-            duration = field[trigger]
+        elseif type(field) == "table" then
+            local direct = field[trigger]
+            if direct == false then
+                duration = 0
+            elseif type(direct) == "number" then
+                duration = direct
+            end
         end
     end
     if type(duration) ~= "number" then
@@ -440,7 +460,7 @@ function animation.word(object, trigger, extra)
     seen[object] = true
     local props = (animation.duration(object, "focus", policy) > 0) and {"box", "border_color"} or "box"
     if type(field) == "table" and field.properties ~= nil then
-        props = field.properties
+        props = animation_policy.frame_properties(field.properties)
     end
     local word = {properties = props, duration = duration}
     effects(word, enter, entrance(object, field, "disappear"), animation.duration(object, "disappear", policy))
@@ -454,7 +474,7 @@ end
 function animation.panel_word(object)
     local field = object_field(object)
     if field == false then return nil end
-    local cfg = type(field) == "table" and (type(field.visible) == "table" and field.visible or field) or nil
+    local cfg = type(field) == "table" and animation_policy.flat(field) or nil
     local has_theme = type(beautiful.animation_panel_duration) == "number"
         or beautiful.animation_panel_enter ~= nil
         or beautiful.animation_panel_exit ~= nil
@@ -468,9 +488,10 @@ function animation.panel_word(object)
     if enter == nil then enter = theme("animation_panel_enter", "enter") or theme("animation_panel", "enter") end
     local exit = cfg and cfg.exit
     if exit == nil then exit = theme("animation_panel_exit", "exit") or theme("animation_panel", "exit") end
-    local props = (cfg and cfg.properties) or theme("animation_panel_properties", "properties")
+    local props = cfg and cfg.properties
+    if props == nil then props = theme("animation_panel_properties", "properties") end
     local word = {duration = duration}
-    if props ~= nil then word.properties = props end
+    if props ~= nil then word.properties = animation_policy.frame_properties(props) end
     effects(word, enter, exit, cfg and type(cfg.exit_duration) == "number" and cfg.exit_duration or duration)
     if cfg and cfg.exit_order then word.exit_order = cfg.exit_order end
     timing(word, object, nil, policy)
@@ -479,23 +500,35 @@ end
 
 local widget_seen = setmetatable({}, {__mode = "k"})
 local no_settings = {}
--- The state key of a mapping table: its property names, sorted and joined.
+-- Cached sorted property names and state key for each mapping table.
 local mapping_keys = setmetatable({}, {__mode = "k"})
 
 function animation.widget_word(object, mapping, policy)
-    local properties, values, duration, configured = {}, {}, 0, false
+    local info = mapping_keys[mapping]
+    if not info then
+        local names = {}
+        for property in pairs(mapping) do names[#names + 1] = property end
+        table.sort(names)
+        info = {names = names, key = table.concat(names, ",")}
+        mapping_keys[mapping] = info
+    end
+    local properties, seen_words, values, duration, configured = {}, {}, {}, 0, false
     local field = policy.field
     -- The caller builds the policy for this call. The kind names the theme keys.
     policy.kind = "widget"
     local chosen_prop = nil
-    for property, word in pairs(mapping) do
+    for _, property in ipairs(info.names) do
+        local word = mapping[property]
         local named = animation_policy.has_property(field, policy.once, property, word)
         configured = configured or named
         if named then
-            properties[#properties + 1] = word
+            if not seen_words[word] then
+                seen_words[word] = true
+                properties[#properties + 1] = word
+            end
             values[property] = {object[property]}
             local d = animation.duration(object, property, policy)
-            if d >= duration then
+            if chosen_prop == nil or d > duration then
                 duration = d
                 chosen_prop = property
             end
@@ -519,14 +552,7 @@ function animation.widget_word(object, mapping, policy)
         end
     end
 
-    local key = mapping_keys[mapping]
-    if not key then
-        local names = {}
-        for property in pairs(mapping) do names[#names + 1] = property end
-        table.sort(names)
-        key = table.concat(names, ",")
-        mapping_keys[mapping] = key
-    end
+    local key = info.key
     local states = widget_seen[policy.item] or {}
     widget_seen[policy.item] = states
     local previous = states[key]
