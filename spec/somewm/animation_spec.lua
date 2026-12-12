@@ -435,4 +435,121 @@ describe("somewm.animation", function()
         assert.same({"box"}, second.properties)
     end)
 
+    it("translates geometry and bg to frame words without mutating the policy", function()
+        local c1 = {animation = {duration = 0.2, properties = {"geometry", "border_color"}}}
+        assert.same({"box", "border_color"}, settled(c1, "layout").properties)
+        assert.same({"geometry", "border_color"}, c1.animation.properties)
+
+        local c2 = {animation = {duration = 0.2, properties = "geometry"}}
+        assert.equals("box", settled(c2, "layout").properties)
+        assert.equals("geometry", c2.animation.properties)
+
+        local c3 = {animation = {duration = 0.2, properties = "bg"}}
+        assert.equals("background", settled(c3, "layout").properties)
+        assert.equals("bg", c3.animation.properties)
+
+        local bar1 = {animation = {duration = 0.2, properties = "bg"}}
+        assert.equals("background", animation.panel_word(bar1).properties)
+        assert.equals("bg", bar1.animation.properties)
+
+        local bar2 = {animation = {duration = 0.2, properties = {"geometry", "bg"}}}
+        assert.same({"box", "background"}, animation.panel_word(bar2).properties)
+        assert.same({"geometry", "bg"}, bar2.animation.properties)
+
+        theme.animation_panel_duration = 0.2
+        theme.animation_panel_properties = {"geometry", "bg"}
+        assert.same({"box", "background"}, animation.panel_word({}).properties)
+        theme.animation_panel_duration, theme.animation_panel_properties = nil, nil
+
+        local w = {}
+        local mapping = {box = "box", bg = "background"}
+        local p = {item = {}, field = {duration = 0.2, properties = "geometry"}}
+        animation.widget_word(w, mapping, p)
+        local ww = animation.widget_word(w, mapping, p)
+        assert.same({"box"}, ww.properties)
+        assert.equals(0.2, ww.duration)
+        assert.equals("geometry", p.field.properties)
+    end)
+
+    it("picks the first property in sort order when durations tie", function()
+        local mapping = {
+            alpha = "opacity", bg = "background", border_color = "border_color",
+            fg = "fg", height = "height", width = "width", x = "x", y = "y",
+        }
+        local field = {
+            alpha = {duration = 0.5, easing = "linear", delay = 0.01},
+            bg = {duration = 0.5, easing = "ease_in", delay = 0.02},
+            border_color = {duration = 0.5, easing = "ease_in_out", delay = 0.03},
+            fg = {duration = 0.5, easing = "ease_in", delay = 0.04},
+            height = {duration = 0.5, easing = "ease_in_out", delay = 0.05},
+            width = {duration = 0.5, easing = "ease_in", delay = 0.06},
+            x = {duration = 0.5, easing = "ease_in_out", delay = 0.07},
+            y = {duration = 0.5, easing = "ease_in", delay = 0.08},
+        }
+        local w = {}
+        local p = {item = {}, field = field}
+        animation.widget_word(w, mapping, p)
+        local ww = animation.widget_word(w, mapping, p)
+        assert.equals(0.5, ww.duration)
+        assert.equals("linear", ww.easing)
+        assert.equals(0.01, ww.delay)
+
+        -- A strictly longer duration on a later-sorted property still wins.
+        field.y = {duration = 0.8, easing = "ease_in_out", delay = 0.09}
+        local ww2 = animation.widget_word(w, mapping, p)
+        assert.equals(0.8, ww2.duration)
+        assert.equals("ease_in_out", ww2.easing)
+        assert.equals(0.09, ww2.delay)
+    end)
+
+    it("merges visible over flat settings in panel_word", function()
+        local bar = {animation = {
+            duration = 0.3,
+            easing = "linear",
+            delay = 0.05,
+            enter = "grow",
+            properties = "bg",
+            visible = {enter = "fade", exit = "fade"},
+        }}
+        local pw = animation.panel_word(bar)
+        assert.equals(0.3, pw.duration)
+        assert.equals("linear", pw.easing)
+        assert.equals(0.05, pw.delay)
+        assert.equals("fade", pw.enter)
+        assert.equals("fade", pw.exit)
+        assert.equals("background", pw.properties)
+        assert.equals("grow", bar.animation.enter)
+
+        local bar2 = {animation = {duration = 0.3, visible = {duration = 0.6, enter = "fade"}}}
+        assert.equals(0.6, animation.panel_word(bar2).duration)
+    end)
+
+    it("tracks forced_width under properties = width so removing the policy snaps changes", function()
+        local mapping = {forced_width = "width", width = "width",
+            forced_height = "height", height = "height"}
+        local w = {forced_width = 100}
+        local p = {item = {}, field = {duration = 0.2, properties = "width"}}
+        animation.widget_word(w, mapping, p)
+        assert.equals(0.2, animation.widget_word(w, mapping, p).duration)
+        p.field = nil
+        w.forced_width = 300
+        assert.equals(0, animation.widget_word(w, mapping, p).duration)
+    end)
+
+    it("snaps a client trigger set to false without falling back to duration", function()
+        local c_focus = {animation = {duration = 0.5, focus = false}}
+        local focus_word = settled(c_focus, "layout")
+        assert.equals("box", focus_word.properties)
+        assert.equals(0.5, focus_word.duration)
+
+        local c_layout = {animation = {duration = 0.5, layout = false}}
+        assert.equals(0, settled(c_layout, "layout").duration)
+    end)
+
+    it("keeps properties = false on a wibox ahead of theme animation_panel_properties", function()
+        theme.animation_panel_properties = "size"
+        local bar = {animation = {duration = 0.2, properties = false}}
+        assert.equals(false, animation.panel_word(bar).properties)
+    end)
+
 end)

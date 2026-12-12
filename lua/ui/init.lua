@@ -58,22 +58,11 @@ function ui._animation_visible(value)
     return false
 end
 
--- animation.visible holds the settings a flat table holds beside its
--- properties, so one table reaches the word builder either way.
-local function flat(field)
-    if type(field) ~= "table" or type(field.visible) ~= "table" then return field end
-    local merged = {}
-    for key, setting in pairs(field) do merged[key] = setting end
-    merged.visible = nil
-    for key, setting in pairs(field.visible) do merged[key] = setting end
-    return merged
-end
-
 function ui._animation_word(args)
     local box = args.box
     local once = pending[box]
     pending[box] = nil
-    local field = flat(box.animation)
+    local field = animation_policy.flat(box.animation)
     local word = animation.widget_word(box, mapping,
         {field = field, once = once, off = args.off, item = box})
     if word and type(field) == "table" and (field.enter or field.exit) then
