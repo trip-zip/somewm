@@ -36,6 +36,15 @@ void clay_reenter(Clay_ElementId id, bool appearing);
 void clay_exit_transition(Clay_ElementId id, Clay_TransitionElementConfig transition);
 void clay_exit_prepare(Clay_ElementId id, Clay_ElementId slot_id, Clay_ElementId surface_id);
 bool clay_exit_info(Clay_ElementId id, float *elapsed, float *duration, void **userdata);
+struct clay_root_order {
+    uint32_t id;
+    int16_t z;
+    bool tiled;
+};
+size_t clay_roots_snapshot(struct clay_root_order **roots, size_t *capacity);
+void clay_exit_order_roots(const struct clay_root_order *prev, size_t prev_len,
+    const uint32_t *new_tiled_exits, size_t new_tiled_len,
+    const uint32_t *live_tiled, size_t live_tiled_len);
 bool clay_element_declaration(Clay_ElementId id, Clay_ElementDeclaration *out);
 /* The size a text element of this run and font fits to when nothing bounds
  * its width, from the current context's measure cache. */

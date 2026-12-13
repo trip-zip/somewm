@@ -455,7 +455,221 @@ runner.run_async(function()
     animation.enabled = true
     os.remove(r11)
 
-    -- Case 12: compositor quits while a close exit is active (must release cleanly).
+    -- Helper: poll an overlap pixel from the close until the exit ends; it must stay exact on every poll.
+    local function assert_overlap_holds_during_exit(px, py, want_r, want_g, want_b, fade_px, fade_py, label)
+        local seen_exit = false
+        local saw_fade = false
+        local polls = 0
+        local deadline = GLib.get_monotonic_time() + 4e6
+        while GLib.get_monotonic_time() < deadline do
+            local r, g, b = read_rgb(px, py)
+            polls = polls + 1
+            assert(r == want_r and g == want_g and b == want_b,
+                string.format('%s overlap pixel (%d,%d) changed on poll %d: got %d,%d,%d expected %d,%d,%d\n%s',
+                    label, px, py, polls, r, g, b, want_r, want_g, want_b, dump()))
+            local line = exiting_line()
+            if line then
+                seen_exit = true
+                if fade_px and not saw_fade then
+                    local a = exiting_alpha(line)
+                    if a and a > 0.2 and a < 0.75 then
+                        local fr = read_rgb(fade_px, fade_py)
+                        if fr > BG + 10 and fr < 0xe0 - 10 then
+                            saw_fade = true
+                        end
+                    end
+                end
+            elseif seen_exit then
+                break
+            end
+            async.sleep(.01)
+        end
+        assert(seen_exit, label .. ' exit never started:\n' .. dump())
+        assert(not exiting_line(), label .. ' exit did not finish:\n' .. dump())
+        if fade_px then
+            assert(saw_fade, label .. ' leaving client did not fade outside overlap:\n' .. dump())
+        end
+    end
+
+    -- Case 12: tiled client closes beneath an overlapping floating client (and beside a tiled sibling).
+    local t12_stay, r12_stay = spawn_client('CLOSE_STACK_TILED_STAY', {
+        floating = false, border_width = 0, shadow = false, titlebars_enabled = false,
+        animation = false,
+    }, 'ff2040a0')
+    local t12_leave, r12_leave = spawn_client('CLOSE_STACK_TILED_LEAVE', {
+        floating = false, border_width = 0, shadow = false, titlebars_enabled = false,
+        animation = {duration = duration, easing = 'linear', disappear = {opacity = 0}},
+    }, 'ffe04020')
+    assert(async.wait_for_condition(function()
+        local g = t12_leave:geometry()
+        if g.width <= 0 or g.height <= 0 then return false end
+        local r, g_ch, b = read_rgb(g.x + math.floor(g.width / 2), g.y + math.floor(g.height / 2))
+        return r == 0xe0 and g_ch == 0x40 and b == 0x20
+    end, 2, .02), 'case 12 tiled leaving client did not paint')
+    local tg12 = t12_leave:geometry()
+    local f12, rf12 = spawn_client('CLOSE_STACK_FLOAT_OVER_TILED', {
+        floating = true, border_width = 0, shadow = false, titlebars_enabled = false,
+        x = tg12.x + 20, y = tg12.y + 20, width = 180, height = 140,
+        animation = false,
+    }, 'ff20c040')
+    local ox12, oy12 = tg12.x + 100, tg12.y + 90
+    local fx12, fy12 = tg12.x + 100, tg12.y + tg12.height - 60
+    assert(async.wait_for_condition(function()
+        local r, g_ch, b = read_rgb(ox12, oy12)
+        local lr, lg_ch, lb = read_rgb(fx12, fy12)
+        return r == 0x20 and g_ch == 0xc0 and b == 0x40
+            and lr == 0xe0 and lg_ch == 0x40 and lb == 0x20
+    end, 2, .02), 'case 12 floating over tiled did not paint')
+    t12_leave:kill()
+    assert_overlap_holds_during_exit(ox12, oy12, 0x20, 0xc0, 0x40, fx12, fy12,
+        'case 12 floating over closing tiled')
+    f12:kill()
+    t12_stay:kill()
+    assert(async.wait_for_no_clients(2))
+    os.remove(r12_stay)
+    os.remove(r12_leave)
+    os.remove(rf12)
+
+    -- Case 13: two overlapping floating clients; the lower one closes.
+    local fl13_low, r13_low = spawn_client('CLOSE_FLOAT_LOW', {
+        floating = true, border_width = 0, shadow = false, titlebars_enabled = false,
+        x = 160, y = 120, width = 220, height = 160,
+        animation = {duration = duration, easing = 'linear', disappear = {opacity = 0}},
+    }, 'ffe04020')
+    local fl13_hi, r13_hi = spawn_client('CLOSE_FLOAT_HIGH', {
+        floating = true, border_width = 0, shadow = false, titlebars_enabled = false,
+        x = 240, y = 160, width = 220, height = 160,
+        animation = false,
+    }, 'ff20c040')
+    fl13_hi:raise()
+    assert(async.wait_for_condition(function()
+        local hr, hg, hb = read_rgb(300, 220)
+        local lr, lg, lb = read_rgb(190, 150)
+        return hr == 0x20 and hg == 0xc0 and hb == 0x40
+            and lr == 0xe0 and lg == 0x40 and lb == 0x20
+    end, 2, .02), 'case 13 overlapping floats did not paint')
+    fl13_low:kill()
+    assert_overlap_holds_during_exit(300, 220, 0x20, 0xc0, 0x40, 190, 150,
+        'case 13 lower closing float under upper float')
+    fl13_hi:kill()
+    assert(async.wait_for_no_clients(2))
+    os.remove(r13_low)
+    os.remove(r13_hi)
+
+    -- Case 14: two overlapping floating clients; the upper one closes.
+    local fl14_low, r14_low = spawn_client('CLOSE_FLOAT_UNDER', {
+        floating = true, border_width = 0, shadow = false, titlebars_enabled = false,
+        x = 160, y = 120, width = 220, height = 160,
+        animation = false,
+    }, 'ff2040a0')
+    local fl14_hi, r14_hi = spawn_client('CLOSE_FLOAT_OVER', {
+        floating = true, border_width = 0, shadow = false, titlebars_enabled = false,
+        x = 240, y = 160, width = 220, height = 160,
+        animation = {duration = duration, easing = 'linear', disappear = {opacity = 0}},
+    }, 'ffe04020')
+    fl14_hi:raise()
+    assert(async.wait_for_condition(function()
+        local hr, hg, hb = read_rgb(300, 220)
+        local lr, lg, lb = read_rgb(190, 150)
+        return hr == 0xe0 and hg == 0x40 and hb == 0x20
+            and lr == 0x20 and lg == 0x40 and lb == 0xa0
+    end, 2, .02), 'case 14 overlapping floats did not paint')
+    local t14 = GLib.get_monotonic_time()
+    fl14_hi:kill()
+    assert(async.wait_for_condition(function()
+        local a = exiting_alpha()
+        return not fl14_hi.valid and a and a > 0.25 and a < 0.75
+    end, 2, .01), 'case 14 upper float exit did not advance:\n' .. dump())
+    local a14_before = exiting_alpha()
+    local elapsed14 = (GLib.get_monotonic_time() - t14) / 1e6
+    local r14, _, b14 = read_rgb(300, 220)
+    local a14_after = exiting_alpha() or a14_before
+    local exp14 = math.min(1, elapsed14 / duration)
+    assert(math.abs(a14_before - exp14) < 0.25,
+        string.format('case 14 alpha %.3f disagrees with elapsed %.3f (expected %.3f)',
+            a14_before, elapsed14, exp14))
+    local r14_low = 0x20 + (0xe0 - 0x20) * (1 - math.max(a14_before, a14_after))
+    local r14_high = 0x20 + (0xe0 - 0x20) * (1 - math.min(a14_before, a14_after))
+    local b14_low = 0xa0 + (0x20 - 0xa0) * (1 - math.min(a14_before, a14_after))
+    local b14_high = 0xa0 + (0x20 - 0xa0) * (1 - math.max(a14_before, a14_after))
+    assert(r14 >= r14_low - 6 and r14 <= r14_high + 6 and b14 >= b14_low - 6 and b14 <= b14_high + 6,
+        string.format('case 14 upper closing float overlap wrong: got r=%d b=%d expected r=%.1f..%.1f b=%.1f..%.1f\n%s',
+            r14, b14, r14_low, r14_high, b14_low, b14_high, dump()))
+    assert_clean_after_exit(300, 220, 1, 0x20, 0x40, 0xa0)
+    fl14_low:kill()
+    assert(async.wait_for_no_clients(2))
+    os.remove(r14_low)
+    os.remove(r14_hi)
+
+    -- Case 15: ontop over closing normal client, and closing ontop client over normal client.
+    local norm15, rn15 = spawn_client('CLOSE_NORMAL_UNDER_ONTOP', {
+        floating = true, border_width = 0, shadow = false, titlebars_enabled = false,
+        x = 160, y = 120, width = 220, height = 160,
+        animation = {duration = duration, easing = 'linear', disappear = {opacity = 0}},
+    }, 'ffe04020')
+    local top15, rt15 = spawn_client('CLOSE_ONTOP_OVER_NORMAL', {
+        floating = true, ontop = true, border_width = 0, shadow = false, titlebars_enabled = false,
+        x = 240, y = 160, width = 220, height = 160,
+        animation = false,
+    }, 'ff20c040')
+    assert(async.wait_for_condition(function()
+        local hr, hg, hb = read_rgb(300, 220)
+        local lr, lg, lb = read_rgb(190, 150)
+        return hr == 0x20 and hg == 0xc0 and hb == 0x40
+            and lr == 0xe0 and lg == 0x40 and lb == 0x20
+    end, 2, .02), 'case 15a ontop over normal did not paint')
+    norm15:kill()
+    assert_overlap_holds_during_exit(300, 220, 0x20, 0xc0, 0x40, 190, 150,
+        'case 15a ontop over closing normal')
+    top15:kill()
+    assert(async.wait_for_no_clients(2))
+    os.remove(rn15)
+    os.remove(rt15)
+
+    local norm15b, rn15b = spawn_client('CLOSE_NORMAL_STAY_B', {
+        floating = true, border_width = 0, shadow = false, titlebars_enabled = false,
+        x = 160, y = 120, width = 220, height = 160,
+        animation = false,
+    }, 'ff2040a0')
+    local top15b, rt15b = spawn_client('CLOSE_ONTOP_LEAVE_B', {
+        floating = true, ontop = true, border_width = 0, shadow = false, titlebars_enabled = false,
+        x = 240, y = 160, width = 220, height = 160,
+        animation = {duration = duration, easing = 'linear', disappear = {opacity = 0}},
+    }, 'ffe04020')
+    assert(async.wait_for_condition(function()
+        local hr, hg, hb = read_rgb(300, 220)
+        local lr, lg, lb = read_rgb(190, 150)
+        return hr == 0xe0 and hg == 0x40 and hb == 0x20
+            and lr == 0x20 and lg == 0x40 and lb == 0xa0
+    end, 2, .02), 'case 15b closing ontop over normal did not paint')
+    local t15b = GLib.get_monotonic_time()
+    top15b:kill()
+    assert(async.wait_for_condition(function()
+        local a = exiting_alpha()
+        return not top15b.valid and a and a > 0.25 and a < 0.75
+    end, 2, .01), 'case 15b ontop exit did not advance:\n' .. dump())
+    local a15_before = exiting_alpha()
+    local elapsed15 = (GLib.get_monotonic_time() - t15b) / 1e6
+    local r15, _, b15 = read_rgb(300, 220)
+    local a15_after = exiting_alpha() or a15_before
+    local exp15 = math.min(1, elapsed15 / duration)
+    assert(math.abs(a15_before - exp15) < 0.25,
+        string.format('case 15b alpha %.3f disagrees with elapsed %.3f (expected %.3f)',
+            a15_before, elapsed15, exp15))
+    local r15_low = 0x20 + (0xe0 - 0x20) * (1 - math.max(a15_before, a15_after))
+    local r15_high = 0x20 + (0xe0 - 0x20) * (1 - math.min(a15_before, a15_after))
+    local b15_low = 0xa0 + (0x20 - 0xa0) * (1 - math.min(a15_before, a15_after))
+    local b15_high = 0xa0 + (0x20 - 0xa0) * (1 - math.max(a15_before, a15_after))
+    assert(r15 >= r15_low - 6 and r15 <= r15_high + 6 and b15 >= b15_low - 6 and b15 <= b15_high + 6,
+        string.format('case 15b closing ontop overlap wrong: got r=%d b=%d expected r=%.1f..%.1f b=%.1f..%.1f\n%s',
+            r15, b15, r15_low, r15_high, b15_low, b15_high, dump()))
+    assert_clean_after_exit(300, 220, 1, 0x20, 0x40, 0xa0)
+    norm15b:kill()
+    assert(async.wait_for_no_clients(2))
+    os.remove(rn15b)
+    os.remove(rt15b)
+
+    -- Case 16: compositor quits while a close exit is active (must release cleanly).
     local c12, r12 = spawn_client('CLOSE_ON_QUIT', {
         floating = true, border_width = 0, shadow = false, titlebars_enabled = false,
         x = 200, y = 120, width = 200, height = 100,

@@ -230,6 +230,73 @@ runner.run_async(function()
     assert(async.wait_for_no_clients(2))
     os.remove(r3)
 
+    -- Case 4: floating client over tiled client minimized under tag = {duration = D, exit = 'fade'}.
+    local t4_stay, r4_stay = spawn_client('TAG_STACK_TILED_STAY', {
+        floating = false, border_width = 0, shadow = false, titlebars_enabled = false,
+        animation = false,
+    }, 'ff2040a0')
+    local t4_leave, r4_leave = spawn_client('TAG_STACK_TILED_LEAVE', {
+        floating = false, border_width = 0, shadow = false, titlebars_enabled = false,
+        animation = {easing = 'linear', tag = {duration = duration, exit = 'fade'}},
+    }, 'ffe04020')
+    assert(async.wait_for_condition(function()
+        local g = t4_leave:geometry()
+        if g.width <= 0 or g.height <= 0 then return false end
+        local r, g_ch, b = read_rgb(g.x + math.floor(g.width / 2), g.y + math.floor(g.height / 2))
+        return r == 0xe0 and g_ch == 0x40 and b == 0x20
+    end, 2, .02), 'case 4 tiled leaving client did not paint')
+    local tg4 = t4_leave:geometry()
+    local f4, rf4 = spawn_client('TAG_STACK_FLOAT_OVER', {
+        floating = true, border_width = 0, shadow = false, titlebars_enabled = false,
+        x = tg4.x + 20, y = tg4.y + 20, width = 180, height = 140,
+        animation = false,
+    }, 'ff20c040')
+    local ox4, oy4 = tg4.x + 100, tg4.y + 90
+    local fx4, fy4 = tg4.x + 100, tg4.y + tg4.height - 60
+    assert(async.wait_for_condition(function()
+        local r, g_ch, b = read_rgb(ox4, oy4)
+        local lr, lg_ch, lb = read_rgb(fx4, fy4)
+        return r == 0x20 and g_ch == 0xc0 and b == 0x40
+            and lr == 0xe0 and lg_ch == 0x40 and lb == 0x20
+    end, 2, .02), 'case 4 floating over tiled did not paint')
+    t4_leave.minimized = true
+    local seen4, saw_fade4, polls4 = false, false, 0
+    local deadline4 = GLib.get_monotonic_time() + 4e6
+    while GLib.get_monotonic_time() < deadline4 do
+        local r, g_ch, b = read_rgb(ox4, oy4)
+        polls4 = polls4 + 1
+        assert(r == 0x20 and g_ch == 0xc0 and b == 0x40,
+            string.format('case 4 floating over minimized tiled overlap (%d,%d) changed on poll %d: got %d,%d,%d expected 32,192,64\n%s',
+                ox4, oy4, polls4, r, g_ch, b, dump()))
+        local line = exiting_line()
+        if line then
+            seen4 = true
+            if not saw_fade4 then
+                local a = exiting_alpha(line)
+                if a and a > 0.2 and a < 0.75 then
+                    local fr = read_rgb(fx4, fy4)
+                    if fr > 0x20 + 10 and fr < 0xe0 - 10 then
+                        saw_fade4 = true
+                    end
+                end
+            end
+        elseif seen4 then
+            break
+        end
+        async.sleep(.01)
+    end
+    assert(seen4, 'case 4 minimize exit never started:\n' .. dump())
+    assert(not exiting_line(), 'case 4 minimize exit did not finish:\n' .. dump())
+    assert(saw_fade4, 'case 4 leaving tiled client did not fade outside overlap:\n' .. dump())
+    t4_leave.animation = false
+    t4_leave:kill()
+    f4:kill()
+    t4_stay:kill()
+    assert(async.wait_for_no_clients(2))
+    os.remove(r4_stay)
+    os.remove(r4_leave)
+    os.remove(rf4)
+
     away:delete()
     wall:remove_screen(s)
     runner.done()
