@@ -133,6 +133,13 @@ struct declare_band {
         struct render_shadow *shadow;
     } *exiting_shadows;
     size_t exiting_shadows_len, exiting_shadows_cap;
+    struct clay_root_order *prev_roots;
+    size_t prev_roots_len, prev_roots_cap;
+    uint32_t *new_tiled_exits;
+    size_t new_tiled_exits_len, new_tiled_exits_cap;
+    uint32_t *live_tiled;
+    size_t live_tiled_len, live_tiled_cap;
+    bool exit_roots_ordered;
     size_t active_client_exit;
     uint64_t *command_handles;
     size_t command_handles_len;
@@ -231,6 +238,7 @@ struct declare_record {
 	/* A widget tree root: the host whose nodes the dump walks under it. */
 	bool has_host;
     bool client_exit;
+    bool tiled;
     struct widget_transition exit_policy;
     uint32_t exit_slot_id, exit_surface_id;
     struct render_shadow *exit_shadow;
@@ -595,6 +603,8 @@ release_exit_owners(struct declare_band *band, const uint64_t *owners, size_t le
     }
 }
 
+static bool composite_tiled;
+
 static void
 record_open(const char *role, uint64_t handle, Clay_ElementId id,
 	const Clay_ElementDeclaration *decl, enum declare_src wsrc,
@@ -633,6 +643,7 @@ record_open(const char *role, uint64_t handle, Clay_ElementId id,
 		.image = decl->image.imageData != NULL,
 		.clip = render_userdata_byte(decl->userData, RENDER_UD_OPENS_SHIFT) != 0,
 		.has_host = host != NULL,
+		.tiled = composite_tiled,
 	};
 	if (host)
 		r->host = *host;
@@ -1364,6 +1375,13 @@ lerp_color(Clay_Color a, Clay_Color b, float mix)
 static bool
 transition_step(Clay_TransitionCallbackArguments arguments)
 {
+    if (arguments.transitionState == CLAY_TRANSITION_STATE_EXITING
+            && solving_band && !solving_band->exit_roots_ordered) {
+        solving_band->exit_roots_ordered = true;
+        clay_exit_order_roots(solving_band->prev_roots, solving_band->prev_roots_len,
+            solving_band->new_tiled_exits, solving_band->new_tiled_exits_len,
+            solving_band->live_tiled, solving_band->live_tiled_len);
+    }
     uint32_t id;
     void *userdata = clay_transition_record(&arguments, &id);
     struct transition_extra *extra = transition_extra_find(solving_band, id);
@@ -2245,8 +2263,11 @@ declare_layout_client(const struct widget_host *host, size_t i, Clay_ElementDecl
         native_close();
         return end;
     }
+    bool saved_tiled = composite_tiled;
+    composite_tiled = true;
     if (z == Z_CLIENT_NORMAL || z == 0) {
 		declare_client_frame(host, i, 0, e, n->src[0], n->src[1], -1.0f, ids);
+        composite_tiled = saved_tiled;
         return end;
     }
     Clay_ElementDeclaration slot = { .layout.sizing = e->layout.sizing };
@@ -2262,6 +2283,7 @@ declare_layout_client(const struct widget_host *host, size_t i, Clay_ElementDecl
     };
 	declare_client_frame(host, i, z, e, DECLARE_SRC_NONE, DECLARE_SRC_NONE, -1.0f, ids);
     native_close();
+    composite_tiled = saved_tiled;
     return end;
 }
 
@@ -4639,6 +4661,15 @@ declare_band_wipe(struct declare_band *band)
     free(band->exiting_shadows);
     band->exiting_shadows = NULL;
     band->exiting_shadows_len = band->exiting_shadows_cap = 0;
+    free(band->prev_roots);
+    band->prev_roots = NULL;
+    band->prev_roots_len = band->prev_roots_cap = 0;
+    free(band->new_tiled_exits);
+    band->new_tiled_exits = NULL;
+    band->new_tiled_exits_len = band->new_tiled_exits_cap = 0;
+    free(band->live_tiled);
+    band->live_tiled = NULL;
+    band->live_tiled_len = band->live_tiled_cap = 0;
     free(band->entrances);
     free(band->transition_baselines);
     free(band->transition_extras);
@@ -4763,6 +4794,9 @@ declare_state_clear(void)
         band->retained_dump = NULL;
         band->command_handles_len = 0;
         band->exiting_shadows_len = 0;
+        band->prev_roots_len = 0;
+        band->new_tiled_exits_len = 0;
+        band->live_tiled_len = 0;
         release_exit_owners(band, NULL, 0);
         if (band->render) {
             monitor_make_current();
@@ -4887,8 +4921,18 @@ static bool native_try(struct native_pass *pass)
         }
     } else band->inspector_authored = 0;
     band->inspector_solving = Clay_IsDebugModeEnabled();
+    band->live_tiled_len = 0;
+    for (size_t i = 0; i < band->records_len; i++) {
+        if (!band->records[i].tiled) continue;
+        if (band->live_tiled_len == band->live_tiled_cap) {
+            band->live_tiled_cap = band->live_tiled_cap ? band->live_tiled_cap * 2 : 8;
+            p_realloc(&band->live_tiled, band->live_tiled_cap);
+        }
+        band->live_tiled[band->live_tiled_len++] = band->records[i].id;
+    }
     clay_entrances_first();
     solving_band = band;
+    band->exit_roots_ordered = false;
     band->delay_waits = 0;
     band->delay_wait = INFINITY;
     band->elapse = pass->elapse;
@@ -5190,6 +5234,20 @@ declare_output_frame(struct declare_output *dout, Monitor *m)
 	Clay_UpdateScrollContainers(false,
 		(Clay_Vector2) { dout->scroll_x, dout->scroll_y }, dt);
 	dout->scroll_x = dout->scroll_y = 0;
+    band->new_tiled_exits_len = 0;
+    if (band->context_valid) {
+        band->prev_roots_len = clay_roots_snapshot(&band->prev_roots, &band->prev_roots_cap);
+        for (size_t i = 0; i < band->prev_roots_len; i++) {
+            for (size_t j = 0; j < old_len; j++) {
+                if (old_records[j].tiled && old_records[j].id == band->prev_roots[i].id) {
+                    band->prev_roots[i].tiled = true;
+                    break;
+                }
+            }
+        }
+    } else {
+        band->prev_roots_len = 0;
+    }
     /* Select the authored departure policy before Clay copies an omitted client subtree. */
     for (size_t i = 0; i < old_len; i++) {
         struct declare_record *record = &old_records[i];
@@ -5219,6 +5277,14 @@ declare_output_frame(struct declare_output *dout, Monitor *m)
             clay_exit_prepare((Clay_ElementId){.id = record->id},
                 (Clay_ElementId){.id = record->exit_slot_id},
                 (Clay_ElementId){.id = record->exit_surface_id});
+            if (record->tiled) {
+                if (band->new_tiled_exits_len == band->new_tiled_exits_cap) {
+                    band->new_tiled_exits_cap = band->new_tiled_exits_cap
+                        ? band->new_tiled_exits_cap * 2 : 4;
+                    p_realloc(&band->new_tiled_exits, band->new_tiled_exits_cap);
+                }
+                band->new_tiled_exits[band->new_tiled_exits_len++] = record->id;
+            }
             if (record->exit_shadow)
                 exiting_shadow_add(band, record->id, record->handle,
                     record->exit_shadow_z, record->exit_shadow);
@@ -5457,6 +5523,9 @@ failed:
     band->active_transitions_len = 0;
     band->fg_runs_len = 0;
     band->exiting_shadows_len = 0;
+    band->prev_roots_len = 0;
+    band->new_tiled_exits_len = 0;
+    band->live_tiled_len = 0;
     screens_clear();
     record_end();
     lua_settop(globalconf_L, lua_top);

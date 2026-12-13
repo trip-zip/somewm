@@ -13,6 +13,7 @@
 #pragma GCC diagnostic pop
 
 #include "clay_impl.h"
+#include <limits.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -488,6 +489,190 @@ clay_exit_info(Clay_ElementId id, float *elapsed, float *duration, void **userda
         return true;
     }
     return false;
+}
+
+size_t
+clay_roots_snapshot(struct clay_root_order **roots, size_t *capacity)
+{
+    Clay_Context *context = Clay_GetCurrentContext();
+    size_t count = (size_t)context->layoutElementTreeRoots.length;
+    if (count > *capacity) {
+        struct clay_root_order *grown = realloc(*roots, count * sizeof(*grown));
+        if (!grown) return 0;
+        *roots = grown;
+        *capacity = count;
+    }
+    for (size_t i = 0; i < count; i++) {
+        Clay__LayoutElementTreeRoot *r =
+            Clay__LayoutElementTreeRootArray_Get(&context->layoutElementTreeRoots, (int32_t)i);
+        Clay_LayoutElement *el =
+            Clay_LayoutElementArray_Get(&context->layoutElements, r->layoutElementIndex);
+        (*roots)[i] = (struct clay_root_order){.id = el->id, .z = r->zIndex, .tiled = false};
+    }
+    return count;
+}
+
+static bool
+id_in_list(uint32_t id, const uint32_t *list, size_t len)
+{
+    for (size_t i = 0; i < len; i++)
+        if (list[i] == id) return true;
+    return false;
+}
+
+static int
+prev_root_index(const struct clay_root_order *prev, size_t prev_len, uint32_t id, int16_t z)
+{
+    for (size_t i = 0; i < prev_len; i++)
+        if (prev[i].id == id && prev[i].z == z)
+            return (int)i;
+    return -1;
+}
+
+/* Restore each exiting root's within-band position in layoutElementTreeRoots
+ * before Clay's render-command pass runs. Clay appends exiting roots at the
+ * end of the array, which places them after every live root in the same band. */
+void
+clay_exit_order_roots(const struct clay_root_order *prev, size_t prev_len,
+    const uint32_t *new_tiled_exits, size_t new_tiled_len,
+    const uint32_t *live_tiled, size_t live_tiled_len)
+{
+    Clay_Context *context = Clay_GetCurrentContext();
+    int32_t n = context->layoutElementTreeRoots.length;
+    if (n <= 1 || !prev_len) return;
+
+    Clay__LayoutElementTreeRoot *roots = context->layoutElementTreeRoots.internalArray;
+    int32_t band_start = 0;
+    while (band_start < n) {
+        int16_t z = roots[band_start].zIndex;
+        int32_t band_end = band_start + 1;
+        while (band_end < n && roots[band_end].zIndex == z)
+            band_end++;
+        int32_t band_len = band_end - band_start;
+        if (band_len <= 1) {
+            band_start = band_end;
+            continue;
+        }
+        int32_t exit_count = 0;
+        for (int32_t i = band_start; i < band_end; i++) {
+            Clay_LayoutElement *el = Clay_LayoutElementArray_Get(
+                &context->layoutElements, roots[i].layoutElementIndex);
+            if (el->exiting) exit_count++;
+        }
+        if (exit_count == 0) {
+            band_start = band_end;
+            continue;
+        }
+
+        int32_t live_len = band_len - exit_count;
+        Clay__LayoutElementTreeRoot *live = malloc((size_t)(live_len ? live_len : 1) * sizeof(*live));
+        int *live_rank = malloc((size_t)(live_len ? live_len : 1) * sizeof(*live_rank));
+        bool *live_is_tiled = malloc((size_t)(live_len ? live_len : 1) * sizeof(*live_is_tiled));
+        struct exit_item {
+            Clay__LayoutElementTreeRoot root;
+            int rank;
+            int tie;
+            bool was_tiled;
+            int32_t slot;
+        } *exits = malloc((size_t)exit_count * sizeof(*exits));
+        if (!live || !live_rank || !live_is_tiled || !exits) {
+            free(live);
+            free(live_rank);
+            free(live_is_tiled);
+            free(exits);
+            band_start = band_end;
+            continue;
+        }
+
+        int last_tiled_prev = -1;
+        for (size_t i = 0; i < prev_len; i++)
+            if (prev[i].z == z && prev[i].tiled)
+                last_tiled_prev = (int)i;
+
+        int32_t li = 0, ei = 0;
+        for (int32_t i = band_start; i < band_end; i++) {
+            Clay_LayoutElement *el = Clay_LayoutElementArray_Get(
+                &context->layoutElements, roots[i].layoutElementIndex);
+            int pidx = prev_root_index(prev, prev_len, el->id, z);
+            if (!el->exiting) {
+                live[li] = roots[i];
+                live_rank[li] = pidx >= 0 ? pidx * 2 : -1;
+                live_is_tiled[li] = id_in_list(el->id, live_tiled, live_tiled_len);
+                li++;
+            } else {
+                bool was_tiled = id_in_list(el->id, new_tiled_exits, new_tiled_len);
+                int rank;
+                if (was_tiled && last_tiled_prev >= 0)
+                    rank = last_tiled_prev * 2 + 1;
+                else if (pidx >= 0)
+                    rank = pidx * 2;
+                else
+                    rank = INT_MAX;
+                exits[ei++] = (struct exit_item){
+                    .root = roots[i],
+                    .rank = rank,
+                    .tie = pidx >= 0 ? pidx : (int)i,
+                    .was_tiled = was_tiled,
+                };
+            }
+        }
+
+        for (int32_t i = 1; i < ei; i++) {
+            struct exit_item cur = exits[i];
+            int32_t j = i;
+            while (j > 0 && (exits[j - 1].rank > cur.rank
+                    || (exits[j - 1].rank == cur.rank && exits[j - 1].tie > cur.tie))) {
+                exits[j] = exits[j - 1];
+                j--;
+            }
+            exits[j] = cur;
+        }
+
+        for (int32_t i = 0; i < ei; i++) {
+            int32_t slot = -1;
+            if (exits[i].rank != INT_MAX) {
+                for (int32_t j = 0; j < li; j++) {
+                    if (live_rank[j] >= 0 && live_rank[j] > exits[i].rank) {
+                        slot = j;
+                        break;
+                    }
+                }
+                if (slot < 0) {
+                    for (int32_t j = li - 1; j >= 0; j--) {
+                        if (live_rank[j] >= 0 && live_rank[j] < exits[i].rank) {
+                            slot = j + 1;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (slot < 0) {
+                if (exits[i].was_tiled) {
+                    slot = 0;
+                    while (slot < li && live_is_tiled[slot])
+                        slot++;
+                } else {
+                    slot = li;
+                }
+            }
+            exits[i].slot = slot;
+        }
+
+        int32_t out = band_start;
+        for (int32_t s = 0; s <= li; s++) {
+            for (int32_t i = 0; i < ei; i++)
+                if (exits[i].slot == s)
+                    roots[out++] = exits[i].root;
+            if (s < li)
+                roots[out++] = live[s];
+        }
+
+        free(live);
+        free(live_rank);
+        free(live_is_tiled);
+        free(exits);
+        band_start = band_end;
+    }
 }
 
 void
