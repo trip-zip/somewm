@@ -369,8 +369,15 @@ function lockscreen.init(opts)
     -- Handle screen hotplug
     screen.connect_signal("added", function(s)
         if not surfaces[s] then
-            surfaces[s] = create_cover(s)
-            -- If we're currently locked, show the new cover immediately
+            -- With no password UI anywhere (the last screen went away), this
+            -- screen gets it; a cover alone would leave no way to unlock.
+            if interactive_screen and surfaces[interactive_screen] then
+                surfaces[s] = create_cover(s)
+            else
+                interactive_screen = s
+                surfaces[s] = create_interactive(s)
+            end
+            -- If we're currently locked, show the new surface immediately
             if awesome.locked then
                 surfaces[s].visible = true
             end
@@ -385,8 +392,20 @@ function lockscreen.init(opts)
                 -- Interactive screen removed during lock - migrate
                 awesome.clear_lock_surface()
                 surfaces[s] = nil
-                -- Pick a new interactive screen
-                interactive_screen = screen.primary or screen[1]
+                -- Pick a new interactive screen. During "removed" the screen
+                -- is still in the list and can still be screen.primary, so
+                -- skip it. With none left, the next "added" takes the UI.
+                interactive_screen = nil
+                if screen.primary and screen.primary ~= s then
+                    interactive_screen = screen.primary
+                else
+                    for other in screen do
+                        if other ~= s then
+                            interactive_screen = other
+                            break
+                        end
+                    end
+                end
                 if interactive_screen and not surfaces[interactive_screen] then
                     surfaces[interactive_screen] = create_interactive(interactive_screen)
                     if awesome.locked then
