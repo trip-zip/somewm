@@ -1470,17 +1470,21 @@ cursorconstrain(struct wlr_pointer_constraint_v1 *constraint)
 void
 cursorwarptohint(void)
 {
-	Client *c = NULL;
 	double sx = active_constraint->current.cursor_hint.x;
 	double sy = active_constraint->current.cursor_hint.y;
+	double x0, y0, x1, y1;
 
-	toplevel_from_wlr_surface(active_constraint->surface, &c, NULL);
-	if (c && active_constraint->current.cursor_hint.enabled) {
-		wlr_cursor_warp(cursor, NULL, sx + c->geometry.x + client_border(c),
-			sy + c->geometry.y + client_border(c));
-		wlr_seat_pointer_warp(active_constraint->seat, sx, sy);
-		declare_cursor_changed();
-	}
+	/* The layout-to-surface transformation is affine; invert it from
+	 * two points. */
+	if (!active_constraint->current.cursor_hint.enabled
+			|| !declare_surface_coords(active_constraint->surface, 0, 0, &x0, &y0)
+			|| !declare_surface_coords(active_constraint->surface, 1, 1, &x1, &y1)
+			|| x1 == x0 || y1 == y0)
+		return;
+
+	wlr_cursor_warp(cursor, NULL, (sx - x0) / (x1 - x0), (sy - y0) / (y1 - y0));
+	wlr_seat_pointer_warp(active_constraint->seat, sx, sy);
+	declare_cursor_changed();
 }
 
 void
