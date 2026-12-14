@@ -174,6 +174,17 @@ typedef struct {
 	struct wl_list link;
 } TrackedTabletTool;
 
+/* The tablet whose tool last moved the cursor, until a pointer moves it or
+ * the tool leaves proximity. */
+static TrackedTablet *cursor_tablet;
+
+static bool
+cursor_tablet_takes(struct wlr_surface *surface)
+{
+	return cursor_tablet && cursor_tablet->tablet_v2 && surface
+		&& wlr_surface_accepts_tablet_v2(surface, cursor_tablet->tablet_v2);
+}
+
 /* Tracked touch device. wl_touch is core-protocol (gated by
  * wl_seat.capabilities, not a separate extension manager like tablet-v2),
  * so no "_v2" handle is needed here. */
@@ -728,7 +739,8 @@ buttonpress(struct wl_listener *listener, void *data)
 
 	if (event->state == WL_POINTER_BUTTON_STATE_PRESSED && !locked
 			&& owner.surface != seat->pointer_state.focused_surface
-			&& seat->pointer_state.button_count == 0 && !seat->drag)
+			&& seat->pointer_state.button_count == 0 && !seat->drag
+			&& !cursor_tablet_takes(owner.surface))
 		pointerfocus(owner.c, owner.surface, owner.sx, owner.sy, event->time_msec);
 
 	/* If the event wasn't handled by the compositor, notify the client with
@@ -878,6 +890,7 @@ motionnotify(uint32_t time, struct wlr_input_device *device, double dx, double d
 
 	/* time is 0 in internal calls meant to restore pointer focus. */
 	if (time) {
+		cursor_tablet = find_tracked_tablet_by_device(device);
 		wlr_relative_pointer_manager_v1_send_relative_motion(
 				relative_pointer_mgr, seat, (uint64_t)time * 1000,
 				dx, dy, dx_unaccel, dy_unaccel);
@@ -1077,14 +1090,11 @@ motionnotify(uint32_t time, struct wlr_input_device *device, double dx, double d
 
 	/* Tablet-capable clients should receive stylus motion via tablet-v2 only.
 	 * Suppress wl_pointer motion emulation to avoid duplicate events in apps
-	 * like Krita's tablet tester. */
-	if (time && !seat->drag && device && device->type == WLR_INPUT_DEVICE_TABLET) {
-		TrackedTablet *tt = find_tracked_tablet_by_device(device);
-		if (tt && tt->tablet_v2 && surface
-				&& wlr_surface_accepts_tablet_v2(surface, tt->tablet_v2)) {
-			wlr_seat_pointer_notify_clear_focus(seat);
-			return;
-		}
+	 * like Krita's tablet tester. Focus refreshes (time == 0, e.g. after
+	 * every frame) must not hand the pointer back while the tool is there. */
+	if (!seat->drag && cursor_tablet_takes(surface)) {
+		wlr_seat_pointer_notify_clear_focus(seat);
+		return;
 	}
 
 	if (held) {
@@ -2628,6 +2638,8 @@ tabletnotifyproximity(struct wl_listener *listener, void *data)
 		tablet_notify_proximity_in_for_cursor(tt->tablet, event->tool);
 	} else {
 		wlr_tablet_v2_tablet_tool_notify_proximity_out(tool_v2);
+		if (cursor_tablet == tt)
+			cursor_tablet = NULL;
 		/* Refresh wl_pointer focus/cursor immediately after stylus leave. */
 		motionnotify(0, NULL, 0, 0, 0, 0);
 	}
@@ -2920,6 +2932,9 @@ destroytrackedtablet(struct wl_listener *listener, void *data)
 	TrackedTablet *tt = wl_container_of(listener, tt, destroy);
 	TrackedTabletPad *tp;
 	TrackedTabletTool *ttt;
+
+	if (cursor_tablet == tt)
+		cursor_tablet = NULL;
 
 	/* Other trackers keep raw struct wlr_tablet* back-references
 	 * (attached_tablet / tool->tablet) that wlroots has no signal for;
