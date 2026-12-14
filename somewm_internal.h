@@ -23,9 +23,6 @@ void spawn(const Arg *arg);
 /* Idle inhibition coordinator (checks wlroots + Lua inhibitors, emits signals) */
 void some_recompute_idle_inhibit(void);
 
-/* Convert cursor position to client-relative coordinates */
-void cursor_to_client_coordinates(Client *client, double *sx, double *sy);
-
 /* Drag-and-drop source client (set in requeststartdrag, cleared in destroydrag) */
 extern Client *drag_source_client;
 

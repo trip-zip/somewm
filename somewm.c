@@ -481,21 +481,6 @@ reap_children(gint fd, GIOCondition condition, gpointer data)
  * with fallbacks to globalconf defaults. This achieves AwesomeWM compatibility:
  * themes can customize appearance without recompiling C code. */
 
-void
-cursor_to_client_coordinates(Client *client, double *sx, double *sy) {
-	double bw = client_border(client);
-	/* The content surface is positioned inside the frame at (bw + titlebar_left,
-	 * bw + titlebar_top) (see client_configure_to_box), so content-local
-	 * coordinates must subtract the titlebars too, not just the border. Without
-	 * this the values stay positive over a titlebar and leak onto the client's
-	 * top content rows; with it they go negative there (= pointer not in content).
-	 * Fullscreen has no titlebars. */
-	int tl = client->fullscreen ? 0 : client->titlebar[CLIENT_TITLEBAR_LEFT].size;
-	int tt = client->fullscreen ? 0 : client->titlebar[CLIENT_TITLEBAR_TOP].size;
-	*sx = cursor->x - (client->geometry.x + bw + tl);
-	*sy = cursor->y - (client->geometry.y + bw + tt);
-}
-
 /* moveresize() function removed - move/resize now handled by Lua mousegrabber
  * (awful.mouse.client.move/resize) via client button bindings in rc.lua */
 

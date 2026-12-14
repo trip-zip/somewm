@@ -956,10 +956,11 @@ motionnotify(uint32_t time, struct wlr_input_device *device, double dx, double d
 		struct wlr_surface *source_surface = client_surface(drag_source_client);
 		if (source_surface) {
 			double fx, fy;
-			cursor_to_client_coordinates(drag_source_client, &fx, &fy);
-			if (seat->pointer_state.focused_surface != source_surface)
-				wlr_seat_pointer_notify_enter(seat, source_surface, fx, fy);
-			wlr_seat_pointer_notify_motion(seat, time, fx, fy);
+			if (declare_surface_coords(source_surface, cursor->x, cursor->y, &fx, &fy)) {
+				if (seat->pointer_state.focused_surface != source_surface)
+					wlr_seat_pointer_notify_enter(seat, source_surface, fx, fy);
+				wlr_seat_pointer_notify_motion(seat, time, fx, fy);
+			}
 		}
 		return;
 	}
