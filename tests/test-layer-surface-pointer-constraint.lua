@@ -42,13 +42,15 @@ local function set_output_position(pos)
 end
 
 runner.run_async(function()
-    local function run_case(name, keyboard, constraint, verify)
+    local function run_case(name, keyboard, constraint, verify, extra)
         local marker, entered = os.tmpname(), os.tmpname()
         local s = screen[1].geometry
         move(s.x + 100, s.y + 100)
-        local pid = awful.spawn({ CLIENT, "--namespace", name, "--keyboard", keyboard,
+        local argv = { CLIENT, "--namespace", name, "--keyboard", keyboard,
             "--constrain", constraint, "--constraint-marker", marker,
-            "--pointer-marker", entered, "--anchor", "bottom,right", "--size", "200,100" })
+            "--pointer-marker", entered, "--anchor", "bottom,right", "--size", "200,100" }
+        for _, arg in ipairs(extra or {}) do argv[#argv + 1] = arg end
+        local pid = awful.spawn(argv)
         local surface
         assert(async.wait_for_condition(function()
             for _, ls in ipairs(layer_surface.get()) do
@@ -63,8 +65,9 @@ runner.run_async(function()
         move(x, y)
         assert(async.wait_for_condition(function() return has_event(entered, "entered") end,
             5, 0.01), name .. ": client did not receive pointer enter")
+        -- A released lock may already have warped the pointer to its hint.
         local p = mouse.coords()
-        assert(math.abs(p.x - x) <= 1 and math.abs(p.y - y) <= 1,
+        assert(extra or (math.abs(p.x - x) <= 1 and math.abs(p.y - y) <= 1),
             name .. ": virtual pointer did not reach the surface center")
         verify(surface, pid, marker)
         awesome.kill(pid, 15)
@@ -106,6 +109,17 @@ runner.run_async(function()
         assert(x >= 0 and x < g.width and y >= 0 and y < g.height,
             "confine_motion: pointer must stay inside surface geometry")
     end)
+
+    run_case("lock_hint", "exclusive", "lock", function(surface, _, marker)
+        assert(async.wait_for_condition(function() return has_event(marker, "released") end,
+            3, 0.01), "lock_hint: lock was not released")
+        local s, g = screen[1].geometry, surface.geometry
+        local x, y = s.x + g.x + 30, s.y + g.y + 20
+        assert(async.wait_for_condition(function()
+            local p = mouse.coords()
+            return math.abs(p.x - x) <= 1 and math.abs(p.y - y) <= 1
+        end, 3, 0.01), "lock_hint: pointer must warp to the cursor hint")
+    end, { "--cursor-hint", "30,20" })
     set_output_position(original)
     runner.done()
 end)
