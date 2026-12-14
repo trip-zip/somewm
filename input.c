@@ -2359,8 +2359,6 @@ touchnotifymotion(struct wl_listener *listener, void *data)
 	struct InputSettings s;
 	struct wlr_touch_point *point;
 	struct wlr_surface *surface;
-	Client *c = NULL;
-	LayerSurface *l = NULL;
 	double lx, ly, sx, sy;
 
 	(void)listener;
@@ -2387,11 +2385,8 @@ touchnotifymotion(struct wl_listener *listener, void *data)
 	 * mirrors how motionnotify() keeps a held mouse button pinned to its
 	 * focused surface while the cursor roams elsewhere. */
 	surface = point->surface;
-	if (!surface || toplevel_from_wlr_surface(surface, &c, &l) < 0)
+	if (!surface || !declare_surface_coords(surface, lx, ly, &sx, &sy))
 		return;
-
-	sx = lx - (l ? (l->geom.x + l->mon->m.x) : c->geometry.x);
-	sy = ly - (l ? (l->geom.y + l->mon->m.y) : c->geometry.y);
 
 	wlr_seat_touch_notify_motion(seat, event->time_msec, event->touch_id, sx, sy);
 }
