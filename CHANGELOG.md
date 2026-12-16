@@ -58,6 +58,7 @@ All notable changes to somewm will be documented in this file.
 - A config that scans `.desktop` files at startup, or uses lgi's `Gio.Async`, no longer ends the session at random with `attempt to call a number value` under LuaJIT.
 - A client restored from minimized or hidden draws at its new size again instead of keeping its old, smaller frame.
 - The screen no longer flickers on NVIDIA GPUs.
+- Logging in through a display manager works again after a login session ended without stopping somewm. Before, each login failed with "A somewm session is already running." until the user manager stopped.
 
 ## [2.1.2] - 2026-11-06
 
