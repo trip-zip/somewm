@@ -16,13 +16,21 @@ local before
 
 -- awesome.lock_surface is nil while the surface is hidden, because a drawin
 -- is in the object registry only while visible, and two of the checks below
--- run before the lock. Read the module's own table instead.
-local function surface_of(scr)
+-- run before the lock. Read the module's own state instead.
+local function upvalue(wanted)
     for i = 1, 60 do
         local name, value = debug.getupvalue(lockscreen.init, i)
         if not name then break end
-        if name == "surfaces" then return value[scr] end
+        if name == wanted then return value end
     end
+end
+
+-- The screen's cover, or the password surface when the screen holds it.
+local function surface_of(scr)
+    if upvalue("interactive_screen") == scr then
+        return upvalue("password_wb")
+    end
+    return upvalue("covers")[scr]
 end
 
 local function assert_covers(scr, when)

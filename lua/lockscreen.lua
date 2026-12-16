@@ -22,7 +22,11 @@ local lockscreen = {}
 
 -- State
 local initialized = false
-local surfaces = {}  -- keyed by screen
+local covers = {}  -- cover wibox per non-interactive screen
+-- The one password surface. It is built once, stays registered with
+-- awesome.set_lock_surface() and moves to whichever screen holds the UI, so
+-- losing a screen (even the last one) never leaves the session without it.
+local password_wb = nil
 local interactive_screen = nil
 local password = ""
 local grabber = nil
@@ -271,43 +275,64 @@ local function create_cover(s)
     return wb
 end
 
--- Create the interactive wibox for the password screen
-local function create_interactive(s)
-    local layout = build_root(true)
-    local wb = wibox({
-        visible = false,
-        ontop = true,
-        bg = config.bg_color,
-        x = s.geometry.x,
-        y = s.geometry.y,
-        width = s.geometry.width,
-        height = s.geometry.height,
-        widget = layout,
-    })
-    awesome.set_lock_surface(wb)
-    return wb
-end
-
-local function set_visibility_all_surfaces(visible)
-    for _, wb in pairs(surfaces) do
-        wb.visible = visible
+-- Hide and unregister the cover on a screen, if it has one
+local function remove_cover(s)
+    local wb = covers[s]
+    if wb then
+        wb.visible = false
+        awesome.remove_lock_cover(wb)
+        covers[s] = nil
     end
 end
 
--- Rebuild all lock surfaces for current screen layout
+-- Put the password surface on a screen, building and registering it the
+-- first time. It replaces that screen's cover.
+local function place_password(s)
+    remove_cover(s)
+    interactive_screen = s
+    if not password_wb then
+        password_wb = wibox({
+            visible = false,
+            ontop = true,
+            bg = config.bg_color,
+            x = s.geometry.x,
+            y = s.geometry.y,
+            width = s.geometry.width,
+            height = s.geometry.height,
+            widget = build_root(true),
+        })
+        awesome.set_lock_surface(password_wb)
+    else
+        password_wb:geometry(s.geometry)
+    end
+    if awesome.locked then
+        password_wb.visible = true
+    end
+end
+
+local function set_visibility_all_surfaces(visible)
+    for _, wb in pairs(covers) do
+        wb.visible = visible
+    end
+    if password_wb then
+        password_wb.visible = visible
+    end
+end
+
+-- Build the lock surfaces for the current screen layout
 local function rebuild_surfaces()
-    -- Clean up existing surfaces
     set_visibility_all_surfaces(false)
     awesome.clear_lock_covers()
-    surfaces = {}
+    covers = {}
+    interactive_screen = nil
 
-    interactive_screen = get_interactive_screen()
-
+    local target = get_interactive_screen()
+    if target then
+        place_password(target)
+    end
     for s in screen do
-        if s == interactive_screen then
-            surfaces[s] = create_interactive(s)
-        else
-            surfaces[s] = create_cover(s)
+        if s ~= interactive_screen then
+            covers[s] = create_cover(s)
         end
     end
 end
@@ -368,62 +393,41 @@ function lockscreen.init(opts)
 
     -- Handle screen hotplug
     screen.connect_signal("added", function(s)
-        if not surfaces[s] then
-            -- With no password UI anywhere (the last screen went away), this
-            -- screen gets it; a cover alone would leave no way to unlock.
-            if interactive_screen and surfaces[interactive_screen] then
-                surfaces[s] = create_cover(s)
-            else
-                interactive_screen = s
-                surfaces[s] = create_interactive(s)
-            end
-            -- If we're currently locked, show the new surface immediately
+        if s == interactive_screen or covers[s] then return end
+        if not interactive_screen then
+            -- No screen holds the password UI (the last one went away, or
+            -- there was none at init): this one takes it, so the session
+            -- can still be unlocked.
+            place_password(s)
+        else
+            covers[s] = create_cover(s)
             if awesome.locked then
-                surfaces[s].visible = true
+                covers[s].visible = true
             end
         end
     end)
 
     screen.connect_signal("removed", function(s)
-        local wb = surfaces[s]
-        if wb then
-            wb.visible = false
-            if s == interactive_screen then
-                -- Interactive screen removed during lock - migrate
-                awesome.clear_lock_surface()
-                surfaces[s] = nil
-                -- Pick a new interactive screen. During "removed" the screen
-                -- is still in the list and can still be screen.primary, so
-                -- skip it. With none left, the next "added" takes the UI.
-                interactive_screen = nil
-                if screen.primary and screen.primary ~= s then
-                    interactive_screen = screen.primary
-                else
-                    for other in screen do
-                        if other ~= s then
-                            interactive_screen = other
-                            break
-                        end
-                    end
+        remove_cover(s)
+        if s ~= interactive_screen then return end
+        -- The password UI's screen is going away: move it to another one.
+        -- During "removed" the screen is still in the list and can still be
+        -- screen.primary, so skip it.
+        interactive_screen = nil
+        local target = screen.primary ~= s and screen.primary or nil
+        if not target then
+            for other in screen do
+                if other ~= s then
+                    target = other
+                    break
                 end
-                if interactive_screen and not surfaces[interactive_screen] then
-                    surfaces[interactive_screen] = create_interactive(interactive_screen)
-                    if awesome.locked then
-                        surfaces[interactive_screen].visible = true
-                    end
-                elseif interactive_screen and surfaces[interactive_screen] then
-                    -- Convert existing cover to interactive
-                    awesome.remove_lock_cover(surfaces[interactive_screen])
-                    surfaces[interactive_screen] = create_interactive(interactive_screen)
-                    if awesome.locked then
-                        surfaces[interactive_screen].visible = true
-                    end
-                end
-            else
-                awesome.remove_lock_cover(wb)
-                surfaces[s] = nil
             end
         end
+        if target then
+            place_password(target)
+        end
+        -- With no screen left the password surface stays registered, so
+        -- awesome.lock() keeps working; the next "added" screen gets it.
     end)
 
     -- A surface is always its screen's box: outputs come up at scale 1 and
@@ -431,9 +435,11 @@ function lockscreen.init(opts)
     -- the layout, both of which move or resize a screen that already has a
     -- surface. The widget tree follows the new box; nothing is rebuilt.
     screen.connect_signal("property::geometry", function(s)
-        local wb = surfaces[s]
-        if wb then
-            wb:geometry(s.geometry)
+        if s == interactive_screen and password_wb then
+            password_wb:geometry(s.geometry)
+        end
+        if covers[s] then
+            covers[s]:geometry(s.geometry)
         end
     end)
 
