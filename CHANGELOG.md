@@ -24,6 +24,10 @@ All notable changes to somewm will be documented in this file.
 - A focused window moved to another screen with `c:move_to_screen()`
   keeps the focus. Before, a window already on that screen took the
   focus and the moved window was marked urgent.
+- Logging in through a display manager works again after a login
+  session ended without stopping somewm. Before, each login failed with
+  "A somewm session is already running." until the user manager
+  stopped.
 
 ## [1.4.7] - 2026-10-28
 
