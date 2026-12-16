@@ -28,10 +28,45 @@ if ! hash systemctl >/dev/null 2>&1; then
     exit 1
 fi
 
-# Make sure there's no already running session
+# Stop the graphical session services and remove the compositor's variables
+# from the user manager. somewm.service inherits them, and a WAYLAND_DISPLAY
+# left there makes the next somewm look for a parent compositor.
+end_session() {
+    systemctl --user start --job-mode=replace-irreversibly somewm-shutdown.target
+    systemctl --user unset-environment \
+        WAYLAND_DISPLAY \
+        DISPLAY \
+        XDG_SESSION_TYPE \
+        XDG_CURRENT_DESKTOP
+}
+
+# Print the logind state of session $1.
+session_state() {
+    loginctl show-session "$1" -p State --value 2>/dev/null
+}
+
+# somewm.service runs outside the login session, so it outlives a session
+# that ends before this script reaches end_session. An empty State counts
+# as gone only when logind answers for this session, since logind prints
+# nothing when it is unreachable too.
 if systemctl --user -q is-active somewm.service; then
-    echo "A somewm session is already running." >&2
-    exit 1
+    old=$(systemctl --user show-environment | sed -n 's/^XDG_SESSION_ID=//p')
+    state=active
+    if [ -n "$old" ] && [ -n "${XDG_SESSION_ID:-}" ] &&
+        [ "$old" != "$XDG_SESSION_ID" ] &&
+        [ -n "$(session_state "$XDG_SESSION_ID")" ]; then
+        state=$(session_state "$old")
+    fi
+    case "$state" in
+    "" | closing) ;;
+    *)
+        echo "A somewm session is already running." >&2
+        exit 1
+        ;;
+    esac
+    echo "Stopping somewm left over from session $old." >&2
+    systemctl --user stop somewm.service
+    end_session
 fi
 
 # Reset failed state of all user units
@@ -63,15 +98,7 @@ fi
 # Start somewm and block until it exits
 systemctl --user --wait start somewm.service
 
-# Force stop graphical session services
-systemctl --user start --job-mode=replace-irreversibly somewm-shutdown.target
-
-# Clean up environment
-systemctl --user unset-environment \
-    WAYLAND_DISPLAY \
-    DISPLAY \
-    XDG_SESSION_TYPE \
-    XDG_CURRENT_DESKTOP
+end_session
 
 # The compositor owns its sockets and removes them on shutdown. Other
 # Wayland sessions may share XDG_RUNTIME_DIR, so do not remove their sockets.
