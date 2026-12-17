@@ -4,6 +4,7 @@ test-client-border-content.lua
 test-client-content-dmabuf.lua
 test-client-content-pattern.lua
 test-layer-surface-follows-screen-focus.lua
+test-saved-tags-replaced-on-removal.lua
 test-screenshot-interactive-two-outputs.lua
 test-selmon-mouse-motion.lua
 test-titlebar-pointer-leak.lua
