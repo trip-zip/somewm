@@ -114,6 +114,9 @@ runner.run_steps({
         assert(g.x == x and g.y == y and g.width == w and g.height == h, 'geometry pending')
         assert(content_pixel(x, y) == wallpaper, 'corner not cut yet')
         assert(content_pixel(x + r, y + r) == client_color, 'client not painted yet')
+        -- The client commits its resized buffer after c:geometry() reads back.
+        assert(content_pixel(x + w - 1 - r, y + h - 1 - r) == client_color,
+            'resized buffer not painted yet')
         assert(awesome._clay_tree(screen[1]):find(' radii 24,24,24,24', 1, true),
             'the surface leaf declares its radii')
         grim('client-corner-radius')
