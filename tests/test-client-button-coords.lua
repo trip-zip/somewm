@@ -11,7 +11,7 @@ local VPOINTER = utils.binary_or_skip("./build-test/test-virtual-pointer-client"
 if not CLIENT or not VPOINTER then return end
 
 local BW, SIZE = 20, 24
-local W, H = 500, 400
+local X, Y, W, H = 200, 200, 500, 400
 
 runner.run_async(function()
     local sg = screen[1].geometry
@@ -24,13 +24,15 @@ runner.run_async(function()
     for _, pos in ipairs({ "top", "left", "right", "bottom" }) do
         awful.titlebar.hide(c, pos)
     end
-    c:geometry { x = sg.x + 200, y = sg.y + 200, width = W, height = H }
+    c:geometry { x = sg.x + X, y = sg.y + Y, width = W, height = H }
 
+    -- c:geometry() returns the floating move before any frame draws it.
+    -- Pointer motion hits the last drawn frame, so wait for the client there.
+    local drawn = string.format("\n *CLIENT client_btn [^\n]* box %d,%d %dx%d",
+        X, Y, W + 2 * BW, H + 2 * BW)
     assert(async.wait_for_condition(function()
-        local g = c:geometry()
-        return g.x == sg.x + 200 and g.y == sg.y + 200
-           and g.width == W and g.height == H
-    end, 5), "client geometry never settled")
+        return awesome._clay_tree(screen[1]):find(drawn)
+    end, 5), "client never drawn at its new geometry")
 
     local gx, gy, mx, my
     c:connect_signal("button::press", function(_, x, y) gx, gy = x, y end)
