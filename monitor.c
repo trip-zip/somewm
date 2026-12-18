@@ -220,6 +220,8 @@ createmon(struct wl_listener *listener, void *data)
 
 	if (!wlr_output_init_render(wlr_output, alloc, drw))
 		return;
+	if(wlr_output->non_desktop)
+		return;
 
 	/* Inhibit host shortcuts for this output when nested. */
 	nested_inhibitor_attach_output(wlr_output);
