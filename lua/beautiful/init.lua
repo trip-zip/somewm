@@ -93,11 +93,7 @@ local active_font
 
 --- The default background color.
 --
--- The background color can be transparent. If there is a
--- compositing manager such as compton, then it will be
--- real transparency and may include blur (provided by the
--- compositor). When there is no compositor, it will take
--- a picture of the wallpaper and blend it.
+-- Supports alpha transparency (`#RRGGBBAA`).
 --
 -- @beautiful beautiful.bg_normal
 -- @param color
@@ -114,7 +110,7 @@ local active_font
 -- @beautiful beautiful.bg_minimize
 -- @param color
 
---- The default focused element foreground (text) color.
+--- The default unfocused element foreground (text) color.
 -- @beautiful beautiful.fg_normal
 -- @param color
 
