@@ -153,6 +153,7 @@ struct widget_node {
 	 * A composite always has children. */
 	uint64_t client;
 	uint32_t x11_configure_serial; /* request consumed by this client declaration */
+	bool follows_commit; /* the frame fits a size the client draws on its own */
 	/* A composite's pixels leaf: the surface node's declare handle. */
 	uint64_t surface;
 	/* The surface leaf is the client's configure probe: it sends its

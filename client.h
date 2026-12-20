@@ -313,9 +313,14 @@ client_set_size(Client *c, uint32_t width, uint32_t height)
 	}
 	/* Compare against actual surface geometry, not the acked configure state.
 	 * This catches clients that ack a configure but render at a different size
-	 * (e.g. Firefox using its saved geometry on relaunch). */
+	 * (e.g. Firefox using its saved geometry on relaunch). A client drawn at
+	 * the box is still sent it when wlroots would send another size with its
+	 * next configure (activation, states, bounds). */
 	struct wlr_box _geo = c->surface.xdg->geometry;
-	if ((int32_t)width == _geo.width && (int32_t)height == _geo.height)
+	struct wlr_xdg_toplevel_configure *_sched = &c->surface.xdg->toplevel->scheduled;
+	if ((int32_t)width == _geo.width && (int32_t)height == _geo.height
+			&& ((!_sched->width && !_sched->height)
+				|| (_sched->width == (int32_t)width && _sched->height == (int32_t)height)))
 		return 0;
 	/* Acknowledged and drawn at another size: configure_retry() in
 	 * window.c sends it again. */

@@ -170,10 +170,14 @@ struct client_t
         uint16_t mask;
         bool pending;
     } x11_configure;
-    /** The size the client's last commit drew, when it is not the size of
-     * the configure that commit acknowledged; 0,0 when they match. The
-     * composite draws this size (awful.client.clay, _committed_size). */
+    /** The size the client's last commit drew, when it is neither the size
+     * of the configure that commit acknowledged nor surface_box; 0,0 when
+     * it matches. The composite draws this size (awful.client.clay,
+     * _committed_size). */
     int committed_width, committed_height;
+    /** The last declared frame fits a size the client draws on its own
+     * (awful.client.clay): nothing configures it back to its old box. */
+    bool follows_commit;
     /** Realized crop relative to surface_box; width 0 means no crop. */
     struct wlr_box surface_clip;
     struct wlr_box draw_clip;

@@ -86,6 +86,7 @@ enum {
 	SIG_SCREEN_FOCUS,
 	SIG_CLIENT_MAP,
 	SIG_CLIENT_UNMAP,
+	SIG_PROPERTY_COMMITTED_SIZE,
 
 	/* Placeholder for future conversions */
 

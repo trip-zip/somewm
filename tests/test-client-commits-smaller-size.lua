@@ -1,8 +1,10 @@
 -- A client that commits a size other than the one it was configured, here
 -- whole 16 pixel cells as a terminal keeps them, is drawn at the size it
 -- committed: the titlebar is the surface's width and the shape's corners
--- are on the surface's real corners. The configure still carries the box
--- the user or the layout asked for, and nothing bounces back. grim reads
+-- are on the surface's real corners. Floating, the frame follows the
+-- committed size and the client is sent that size once. Tiled, the
+-- configure still carries the box the layout asked for. Nothing bounces
+-- back. grim reads
 -- the headless lanes (pixman and gles2); nested in a host only
 -- screen.content is read.
 local runner = require('_runner')
@@ -129,18 +131,19 @@ runner.run_steps({
     end,
     wait(function()
         local dump = awesome._clay_tree(screen[1])
-        local surface = line(dump, 'SURFACE')
-        assert(surface and surface:find('w=fixed(992) protocol h=fixed(608) protocol', 1, true),
-            'the surface leaf is not at the committed size yet: ' .. tostring(surface))
-        -- The probe fills the frame, and the frame takes the committed size a
-        -- frame after the surface leaf does.
-        local probe_line, probe = line(dump, 'CONFIGURE')
-        assert(probe_line, 'no configure probe in the dump')
-        assert(probe.width == 992 and probe.height == 608,
-            'the configure probe has not followed the frame yet: ' .. probe_line)
+        local surface_line, surface = line(dump, 'SURFACE')
+        assert(surface and surface.width == 992 and surface.height == 608,
+            'the surface is not at the committed size yet: ' .. tostring(surface_line))
+        -- A freely floating frame fits the committed size: no probe asks
+        -- for another.
+        assert(not line(dump, 'CONFIGURE'), 'a configure probe in the floating dump: '
+            .. tostring((line(dump, 'CONFIGURE'))))
         local g = c:geometry()
         assert(g.x == x and g.y == y and g.width == 992 and g.height == 608 + bar,
             string.format('geometry %d,%d %dx%d', g.x, g.y, g.width, g.height))
+        local cw, ch = configured()
+        assert(cw == 992 and ch == 608, string.format('last configure %sx%s, want the drawn 992x608',
+            tostring(cw), tostring(ch)))
     end),
     function()
         local dump = awesome._clay_tree(screen[1])
@@ -151,11 +154,8 @@ runner.run_steps({
         io.stderr:write('[PASS] the titlebar box is 992 wide\n')
         local g = c:geometry()
         io.stderr:write(string.format('[PASS] c:geometry() reads %d,%d %dx%d\n', g.x, g.y, g.width, g.height))
-        local cw, ch = configured()
-        assert(cw == 1000 and ch == 620, string.format('last configure %sx%s, want 1000x620',
-            tostring(cw), tostring(ch)))
-        io.stderr:write('[PASS] the last configure is the requested box 1000x620, not 992\n')
-        baseline = {line(dump, 'SURFACE'), line(dump, 'CONFIGURE')}
+        io.stderr:write('[PASS] the last configure is the drawn size 992x608\n')
+        baseline = {(line(dump, 'SURFACE'))}
         solved = 0
         screen[1]:connect_signal('clay::solved', function() solved = solved + 1 end)
         return true
@@ -169,10 +169,10 @@ runner.run_steps({
         end
         local dump = awesome._clay_tree(screen[1])
         assert(line(dump, 'SURFACE') == baseline[1], 'surface line changed: ' .. tostring(line(dump, 'SURFACE')))
-        assert(line(dump, 'CONFIGURE') == baseline[2], 'probe line changed: ' .. tostring(line(dump, 'CONFIGURE')))
+        assert(not line(dump, 'CONFIGURE'), 'a probe appeared: ' .. tostring((line(dump, 'CONFIGURE'))))
         local cw, ch = configured()
-        assert(cw == 1000 and ch == 620, 'a configure followed: ' .. tostring(cw) .. 'x' .. tostring(ch))
-        io.stderr:write('[PASS] after ' .. solved .. ' frames the surface and probe lines are unchanged\n')
+        assert(cw == 992 and ch == 608, 'a configure followed: ' .. tostring(cw) .. 'x' .. tostring(ch))
+        io.stderr:write('[PASS] after ' .. solved .. ' frames the surface line is unchanged, no probe\n')
         if evidence then
             local out = assert(io.open(evidence .. '/commits-smaller-floating.dump', 'w'))
             out:write(dump)

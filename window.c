@@ -254,6 +254,43 @@ initialcommitnotify(struct wl_listener *listener, void *data)
 static void client_apply_surface_clip(Client *c);
 static void configure_retry_arm(Client *c);
 
+/* The size the last commit drew, kept when it is neither the size of the
+ * configure the commit acknowledges nor the box the last solve gave the
+ * surface: the composite draws it (awful.client.clay). A configure that
+ * left the size to the client (0) is matched by any size until a solve
+ * gives the surface a box. Queued emits the signal at the next drain, for
+ * a caller inside the render pass. */
+static void
+client_committed_update(Client *c, bool queued)
+{
+	struct wlr_box committed = c->surface.xdg->geometry;
+	struct wlr_xdg_toplevel_state *asked = &c->surface.xdg->toplevel->current;
+	struct wlr_box *box = &c->surface_box;
+	if (wlr_box_empty(&committed))
+		committed = (struct wlr_box) { 0, 0, client_surface(c)->current.width,
+			client_surface(c)->current.height };
+	bool same = asked->width && asked->height
+		? committed.width == asked->width && committed.height == asked->height
+		: wlr_box_empty(box);
+	same = same || (committed.width == box->width && committed.height == box->height);
+	int width = same ? 0 : committed.width, height = same ? 0 : committed.height;
+	if (width == c->committed_width && height == c->committed_height)
+		return;
+	lua_State *L = globalconf_get_lua_State();
+
+	c->committed_width = width;
+	c->committed_height = height;
+	c->configure_retries = 0;
+	luaA_object_push(L, c);
+	if (queued)
+		some_event_queue_signal0(L, -1, SIG_PROPERTY_COMMITTED_SIZE);
+	else
+		luaA_object_emit_signal(L, -1, "property::_committed_size", 0);
+	lua_pop(L, 1);
+	if (c->mon && c->mon->declare)
+		declare_output_mark_dirty(c->mon->declare);
+}
+
 void
 commitnotify(struct wl_listener *listener, void *data)
 {
@@ -274,30 +311,7 @@ commitnotify(struct wl_listener *listener, void *data)
 	bench_manage_end(c);
 #endif
 
-	/* The size this commit drew, kept when it is not the size of the
-	 * configure the commit acknowledges: the composite draws it
-	 * (awful.client.clay). A configure that left the size to the client
-	 * (0) is matched by any size. */
-	struct wlr_box committed = c->surface.xdg->geometry;
-	struct wlr_xdg_toplevel_state *asked = &c->surface.xdg->toplevel->current;
-	if (wlr_box_empty(&committed))
-		committed = (struct wlr_box) { 0, 0, client_surface(c)->current.width,
-			client_surface(c)->current.height };
-	bool same = !asked->width || !asked->height
-		|| (committed.width == asked->width && committed.height == asked->height);
-	int width = same ? 0 : committed.width, height = same ? 0 : committed.height;
-	if (width != c->committed_width || height != c->committed_height) {
-		lua_State *L = globalconf_get_lua_State();
-
-		c->committed_width = width;
-		c->committed_height = height;
-		c->configure_retries = 0;
-		luaA_object_push(L, c);
-		luaA_object_emit_signal(L, -1, "property::_committed_size", 0);
-		lua_pop(L, 1);
-		if (c->mon && c->mon->declare)
-			declare_output_mark_dirty(c->mon->declare);
-	}
+	client_committed_update(c, false);
 
 	/* mark a pending resize as completed */
 	if (c->resize) {
@@ -1372,6 +1386,12 @@ hook_configure(void *data, uint64_t handle, int width, int height)
 		return;
 	c->surface_box.width = width;
 	c->surface_box.height = height;
+	/* A frame that followed the drawn size now holds it: the record goes
+	 * before the configure, so the configure is not held back and sends
+	 * that size. With a configure out, its commit decides. */
+	if (c->client_type == XDGShell && client_surface(c)->mapped && !c->resize
+			&& c->committed_width == width && c->committed_height == height)
+		client_committed_update(c, true);
 	client_configure_to_box(c);
 }
 
@@ -1509,8 +1529,9 @@ client_configure_to_box(Client *c)
 	/* CRITICAL: Only send configure if there's no pending resize waiting
 	 * for client commit. Without this check, we flood the client with
 	 * configure events on every refresh cycle, which crashes Firefox and
-	 * other clients that can't handle rapid configure floods. */
-	if (!c->resize) {
+	 * other clients that can't handle rapid configure floods. A client
+	 * whose frame follows the size it drew is never sent its old box. */
+	if (!c->resize && !(c->follows_commit && c->committed_width)) {
 		/* Sync xdg-shell fullscreen state with c->fullscreen so the client
 		 * knows it is fullscreen. Done here (not in client_set_fullscreen)
 		 * so it batches into the same configure as the size change. */
@@ -1588,7 +1609,7 @@ configure_retry(void *data)
 	struct wlr_xdg_toplevel_state *acked = &c->surface.xdg->toplevel->current;
 
 	if (!client_surface(c)->mapped || c->resize || !c->committed_width
-			|| c->configure_retries >= CONFIGURE_RETRIES
+			|| c->follows_commit || c->configure_retries >= CONFIGURE_RETRIES
 			|| c->surface_box.width != acked->width
 			|| c->surface_box.height != acked->height)
 		return 0;

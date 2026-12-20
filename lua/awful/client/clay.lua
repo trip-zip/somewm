@@ -97,6 +97,21 @@ local function spacer(name, node)
     return {name = name, w = node.w, h = "grow", wsrc = "theme"}
 end
 
+local function padded(allocation)
+    local pad = allocation.pad
+    return pad and (pad[1] ~= 0 or pad[2] ~= 0 or pad[3] ~= 0 or pad[4] ~= 0)
+end
+
+-- Only a freely floating allocation accepts the client's own geometry.
+-- Tiled, fullscreen, maximized and aspect-constrained clients acknowledge
+-- the solved policy. An explicit layout allocation remains authoritative.
+local function freely_floating(c, allocation, fullscreen)
+    return allocation.float and allocation._attach == "output" and not padded(allocation)
+        and allocation.wsrc == "user" and allocation.hsrc == "user"
+        and not fullscreen and not c.maximized and c.aspect_ratio == 0
+        and not c.maximized_horizontal and not c.maximized_vertical
+end
+
 --- The composite for c at a layout's allocation: the frame carries the
 -- allocation's sizing, words and float; a padded float is a cell holding
 -- the frame at its whole inset. When the client drew a size other than the
@@ -106,7 +121,8 @@ end
 -- bars, whose size is what the client is configured. The chrome clips: a
 -- clip element takes none of its children's minimum (third_party/clay.h:
 -- 1893-1925), so a drawn size past the allocation is cut at it, and the
--- cut keeps the drawn size out of the frame's length.
+-- cut keeps the drawn size out of the frame's length. A freely floating
+-- frame instead fits the drawn size, with no cut and no probe.
 function clay.describe(c, allocation)
     local frame = {name = "CLIENT", client = c, dir = "y"}
     for _, key in ipairs(allocation_keys) do frame[key] = allocation[key] end
@@ -122,16 +138,9 @@ function clay.describe(c, allocation)
     end
     local request = c._x11_configure
     frame.x11_configure_serial = request and request.serial or nil
-    -- Only a freely floating allocation accepts protocol geometry. Tiled,
-    -- fullscreen, maximized and aspect-constrained clients acknowledge the
-    -- solved policy. An explicit layout allocation remains authoritative.
-    local pad = allocation.pad
-    local padded = pad and (pad[1] ~= 0 or pad[2] ~= 0 or pad[3] ~= 0 or pad[4] ~= 0)
-    local accept = request and request.gravity and allocation.float
-        and allocation._attach == "output" and not padded
-        and allocation.wsrc == "user" and allocation.hsrc == "user"
-        and not fullscreen and not c.maximized and c.aspect_ratio == 0
-        and not c.maximized_horizontal and not c.maximized_vertical
+    local floating = freely_floating(c, allocation, fullscreen)
+    frame.follows_commit = floating
+    local accept = request and request.gravity and floating
     local committed = c._committed_size
     local pixels = surface(c, fullscreen)
     local slot = {name = "SLOT", w = "grow", h = "grow", children = {pixels}}
@@ -156,7 +165,11 @@ function clay.describe(c, allocation)
         content_rounded = true
     end
     local box, cut = frame
-    if committed then
+    if committed and floating then
+        -- The frame fits the drawn size: Clay adds the border and bars, and
+        -- the solve's readback writes the frame into c:geometry().
+        frame.w, frame.h, frame.wsrc, frame.hsrc = "fit", "fit", "protocol", "protocol"
+    elseif committed then
         box = {name = "CHROME", client = c, dir = "y", w = "fit", h = "fit", scroll = "both"}
         -- A PERCENT element reports no length while its parent closes
         -- (third_party/clay.h:1934-1953), so the cut gives the frame none of
@@ -278,7 +291,8 @@ function clay.describe(c, allocation)
     end
     previous[c] = {maximized = c.maximized, fullscreen = fullscreen, floating = c.floating,
         trigger = trigger, started = started, focused = focused, focus_started = focus_started}
-    if not (allocation.float and padded) then
+    local pad = allocation.pad
+    if not (allocation.float and padded(allocation)) then
         return reference or frame
     end
     local cell = {name = "CELL", client = c, pad = pad, children = {frame}}

@@ -1739,6 +1739,7 @@ declare_client_frame(const struct widget_host *host, size_t i, int16_t z,
 	struct widget_tree *d = host->tree;
 	const struct widget_node *n = &d->nodes[i];
 	Client *c = declare_handle_get(n->client, NULL);
+	c->follows_commit = n->follows_commit;
 	/* Declared once, before the chrome recursion passes a resolved opacity.
 	 * The owner word applies the client's fade to the backing as to its frame. */
 	if (opacity < 0 && c->fullscreen && declarable_client(c)) {
