@@ -189,10 +189,7 @@ local slider = {mt={}}
 -- @tparam[opt=gears.shape.rectangle] gears.shape shape
 -- @see gears.shape
 
---- The cursor icon while grabbing the handle.
--- The available cursor names are:
---
---@DOC_cursor_COMMON@
+--- The cursor name while grabbing the handle (default `"fleur"`).
 --
 -- @beautiful beautiful.slider_handle_cursor
 -- @tparam[opt="fleur"] string cursor

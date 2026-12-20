@@ -47,7 +47,7 @@ local checkbox = {}
 -- @tparam gears.shape|function shape
 -- @see gears.shape
 
---- The padding between the outline and the progressbar.
+--- The padding between the outline and the inner mark.
 --
 -- @beautiful beautiful.checkbox_paddings
 -- @tparam[opt=0] table|number paddings A number or a table

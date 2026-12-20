@@ -259,7 +259,7 @@ local instances
 -- @tparam[opt=nil] string font
 -- @see wibox.widget.textbox.font
 
---- The focused client title alignment.
+--- The focused client title font.
 --
 -- @DOC_wibox_awidget_tasklist_style_font_focus_EXAMPLE@
 --
