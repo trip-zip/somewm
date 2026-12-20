@@ -71,6 +71,7 @@ static const char *signal_names[SIG_COUNT] = {
 	[SIG_SCREEN_FOCUS]           = "screen::focus",
 	[SIG_CLIENT_MAP]             = "client::map",
 	[SIG_CLIENT_UNMAP]           = "client::unmap",
+	[SIG_PROPERTY_COMMITTED_SIZE] = "property::_committed_size",
 };
 
 /* Queue storage - simple dynamic array */

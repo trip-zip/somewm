@@ -40,7 +40,7 @@
 	X(aspect) X(image_width) X(image_height) X(filter) X(natural) X(track) \
 	X(thumb) X(scroll) X(cut) X(transition) X(duration) X(properties) X(exit_order) \
     X(exit_duration) X(tag_exit) X(tag_duration) \
-	X(enter) X(exit) X(x11_configure_serial) X(client) X(surface) X(host) X(probe) X(attrs) \
+	X(enter) X(exit) X(x11_configure_serial) X(follows_commit) X(client) X(surface) X(host) X(probe) X(attrs) \
 	X(font) X(color) X(wrap) X(halign) X(ellipsize) X(bindings) X(item) X(id) \
 	X(next) X(_attach) X(clip) X(children)
 
@@ -491,6 +491,9 @@ read_composite(lua_State *L, int idx, struct widget_node *n)
 		return false;
 	getfield(L, idx, KEY_probe);
 	n->probe = n->surface && lua_toboolean(L, -1);
+	lua_pop(L, 1);
+	getfield(L, idx, KEY_follows_commit);
+	n->follows_commit = n->client && lua_toboolean(L, -1);
 	lua_pop(L, 1);
 	if (n->client || n->surface || n->host)
 		n->widget = false;

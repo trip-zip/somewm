@@ -21,6 +21,9 @@
  * With --subsurfaces, SIGUSR1 creates or repaints a desynchronized white
  * subsurface, and SIGUSR2 destroys it. Each action writes its sequence
  * number to <report>.subsurface after a Wayland roundtrip.
+ * With --resize-on-usr1 WxH[,WxH...], each SIGUSR1 draws the next size in
+ * the list on its own, with no configure asking for it. A size ending in !
+ * is kept: later configures are answered at it.
  */
 
 #include <errno.h>
@@ -45,6 +48,8 @@ static struct wl_subcompositor *g_subcompositor;
 static struct wl_subsurface *g_subsurface;
 static bool g_subsurfaces;
 static bool g_late_parent;
+static char *g_resizes;
+static bool g_hold;
 static volatile sig_atomic_t g_remove_child;
 static struct xdg_wm_base *g_xdg_wm_base;
 
@@ -180,8 +185,8 @@ static void toplevel_configure(void *data, struct xdg_toplevel *toplevel,
         && ((uint32_t)w != g_width || (uint32_t)h != g_height);
     if (stale)
         g_stale--;
-    if (w > 0 && !stale) g_width = w;
-    if (h > 0 && !stale) g_height = h;
+    if (w > 0 && !stale && !g_hold) g_width = w;
+    if (h > 0 && !stale && !g_hold) g_height = h;
     if (g_cell && w > 0)
         g_width = (uint32_t)w < g_cell ? g_cell : (uint32_t)w / g_cell * g_cell;
     if (g_cell && h > 0)
@@ -298,6 +303,11 @@ int main(int argc, char *argv[]) {
 		argc--;
 		argv++;
 	}
+    if (argc > 2 && strcmp(argv[1], "--resize-on-usr1") == 0) {
+        g_resizes = argv[2];
+        argc -= 2;
+        argv += 2;
+    }
     if (argc > 1 && strcmp(argv[1], "--subsurfaces") == 0) {
         g_subsurfaces = true;
         argc--;
@@ -370,7 +380,20 @@ int main(int argc, char *argv[]) {
      * SIGUSR1 may arrive while poll() is blocking. A short timeout ensures
      * we don't miss the signal flag. */
     while (g_running) {
-		if (g_late_parent && (g_spawn_child || g_remove_child)) {
+		if (g_resizes && g_spawn_child) {
+            g_spawn_child = false;
+            if (sscanf(g_resizes, "%ux%u", &g_width, &g_height) != 2)
+                abort();
+            size_t len = strcspn(g_resizes, ",");
+            g_hold = len && g_resizes[len - 1] == '!';
+            char *next = strchr(g_resizes, ',');
+            g_resizes = next ? next + 1 : g_resizes;
+            struct wl_buffer *buffer = create_buffer(g_width, g_height, g_parent_color);
+            if (!buffer) abort();
+            wl_surface_attach(g_parent_surface, buffer, 0, 0);
+            wl_surface_damage_buffer(g_parent_surface, 0, 0, g_width, g_height);
+            wl_surface_commit(g_parent_surface);
+        } else if (g_late_parent && (g_spawn_child || g_remove_child)) {
 			if (g_spawn_child)
 				wl_surface_commit(g_parent_surface);
 			if (g_remove_child)
