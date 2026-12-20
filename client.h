@@ -342,9 +342,10 @@ client_set_tiled(Client *c, uint32_t edges)
 }
 
 static inline void
-client_set_suspended(Client *c, int suspended)
+client_set_suspended(Client *c, bool suspended)
 {
-	if (client_is_x11(c))
+	if (client_is_x11(c)
+			|| c->surface.xdg->toplevel->scheduled.suspended == suspended)
 		return;
 
 	wlr_xdg_toplevel_set_suspended(c->surface.xdg->toplevel, suspended);

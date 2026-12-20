@@ -59,6 +59,23 @@ typedef struct selection_watcher_t
 static lua_class_t selection_watcher_class;
 LUA_OBJECT_FUNCS(selection_watcher_class, selection_watcher_t, selection_watcher)
 
+/** Push an active watcher from its tracking table.
+ * Selection objects are not in the object registry, so luaA_object_push cannot
+ * find them.
+ * \return false, with nothing pushed, if the watcher is inactive.
+ */
+static bool
+selection_watcher_push(lua_State *L, selection_watcher_t *watcher)
+{
+    if (watcher->active_ref == LUA_NOREF)
+        return false;
+    lua_pushliteral(L, REGISTRY_WATCHER_TABLE_INDEX);
+    lua_rawget(L, LUA_REGISTRYINDEX);
+    lua_rawgeti(L, -1, watcher->active_ref);
+    lua_remove(L, -2);
+    return true;
+}
+
 /** Handle selection change event from seat.
  * \param listener The wl_listener
  * \param data The seat (unused, we use globalconf)
@@ -69,12 +86,8 @@ handle_set_selection(struct wl_listener *listener, void *data)
     selection_watcher_t *watcher = wl_container_of(listener, watcher, set_selection);
     lua_State *L = globalconf_get_lua_State();
 
-    /* Only emit if this watcher is active */
-    if (watcher->active_ref == LUA_NOREF)
+    if (!selection_watcher_push(L, watcher))
         return;
-
-    /* Push the watcher object */
-    luaA_object_push(L, watcher);
 
     /* Push whether selection has data (source != NULL) */
     lua_pushboolean(L, seat->selection_source != NULL);
@@ -95,12 +108,8 @@ handle_set_primary_selection(struct wl_listener *listener, void *data)
     selection_watcher_t *watcher = wl_container_of(listener, watcher, set_primary_selection);
     lua_State *L = globalconf_get_lua_State();
 
-    /* Only emit if this watcher is active */
-    if (watcher->active_ref == LUA_NOREF)
+    if (!selection_watcher_push(L, watcher))
         return;
-
-    /* Push the watcher object */
-    luaA_object_push(L, watcher);
 
     /* Push whether selection has data (source != NULL) */
     lua_pushboolean(L, seat->primary_selection_source != NULL);
@@ -139,7 +148,7 @@ luaA_selection_watcher_new(lua_State *L)
     selection_watcher_t *watcher;
 
     name = luaL_checklstring(L, 2, &name_length);
-    watcher = (void *) selection_watcher_class.allocator(L);
+    watcher = selection_watcher_new(L);
     watcher->active_ref = LUA_NOREF;
     watcher->selection_name = strdup(name);
 
@@ -213,43 +222,15 @@ luaA_selection_watcher_get_active(lua_State *L, selection_watcher_t *watcher)
     return 1;
 }
 
-/** Allocator for selection_watcher objects.
- * \param L The Lua VM state.
- * \return The new selection_watcher object.
+/** Collector: the watcher is unreachable, so it is inactive or its state is
+ * closing. Makes no Lua call.
  */
-static selection_watcher_t *
-selection_watcher_allocator(lua_State *L)
+static void
+selection_watcher_wipe(selection_watcher_t *watcher)
 {
-    selection_watcher_t *watcher = lua_newuserdata(L, sizeof(selection_watcher_t));
-    memset(watcher, 0, sizeof(selection_watcher_t));
-
-    /* Associate the class metatable */
-    luaA_settype(L, &selection_watcher_class);
-    lua_newtable(L);
-    lua_newtable(L);
-    lua_setmetatable(L, -2);
-    luaA_setuservalue(L, -2);
-    lua_pushvalue(L, -1);
-
-    return watcher;
-}
-
-/** GC handler for selection_watcher objects.
- */
-static int
-luaA_selection_watcher_gc(lua_State *L)
-{
-    selection_watcher_t *watcher = luaL_checkudata(L, 1, "selection_watcher");
-
     selection_watcher_disconnect(watcher);
-
-    /* Free the selection name */
-    if (watcher->selection_name) {
-        free(watcher->selection_name);
-        watcher->selection_name = NULL;
-    }
-
-    return 0;
+    free(watcher->selection_name);
+    watcher->selection_name = NULL;
 }
 
 /** Detach every active watcher at hot-reload.
@@ -293,7 +274,6 @@ selection_watcher_class_setup(lua_State *L)
     {
         LUA_OBJECT_META(selection_watcher)
         LUA_CLASS_META
-        { "__gc", luaA_selection_watcher_gc },
         { NULL, NULL }
     };
 
@@ -304,8 +284,8 @@ selection_watcher_class_setup(lua_State *L)
 
     luaA_class_setup(L, &selection_watcher_class, "selection_watcher",
                      NULL,
-                     (lua_class_allocator_t) selection_watcher_allocator,
-                     NULL,
+                     (lua_class_allocator_t) selection_watcher_new,
+                     (lua_class_collector_t) selection_watcher_wipe,
                      NULL,
                      luaA_class_index_miss_property, luaA_class_newindex_miss_property,
                      selection_watcher_methods,

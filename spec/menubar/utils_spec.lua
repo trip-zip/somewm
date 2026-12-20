@@ -152,8 +152,9 @@ describe("menubar.utils.parse_dir", function()
 
     before_each(function()
         warning = stub(gdebug, "print_warning")
-        -- lgi's Gio.Async segfaults a standalone LuaJIT process when the JIT
-        -- is on. somewm itself does not crash on this path.
+        -- Standalone busted runs without liblgi_closure_guard.so, where
+        -- LuaJIT trace aborts during lgi argument marshaling reset a yielded
+        -- coroutine's status and crash lua_resume.
         jit_was_on = jit and jit.status()
         if jit_was_on then jit.off() end
     end)

@@ -17,7 +17,11 @@
  * without changing the window size. REPORT records each commit as
  * commits, configures, origin x, origin y, width, height.
  *
- * Usage: test-csd-state-client [--geometry-offset REPORT]
+ * With --suspend-log FILE, append "width height suspended" to FILE after
+ * every configure, suspended as 0 or 1. A configure that carries the
+ * suspended state is acked and committed with no new buffer.
+ *
+ * Usage: test-csd-state-client [--geometry-offset REPORT | --suspend-log FILE]
  */
 
 #include <errno.h>
@@ -49,8 +53,8 @@ static struct xdg_surface *g_xdg_surface;
 static struct xdg_toplevel *g_toplevel;
 
 static uint32_t g_width = 200, g_height = 200;
-static bool g_maximized, g_offset_flipped;
-static const char *g_report;
+static bool g_maximized, g_offset_flipped, g_suspended;
+static const char *g_report, *g_suspend_log;
 static uint32_t g_margin, g_commits, g_configures;
 
 /* Signal handlers */
@@ -142,6 +146,17 @@ static void xdg_surface_configure(void *data,
     (void)data;
     xdg_surface_ack_configure(xdg_surface, serial);
     g_configures++;
+    if (g_suspend_log) {
+        FILE *log = fopen(g_suspend_log, "a");
+        if (log) {
+            fprintf(log, "%u %u %d\n", g_width, g_height, g_suspended);
+            fclose(log);
+        }
+        if (g_suspended) {
+            wl_surface_commit(g_surface);
+            return;
+        }
+    }
     draw();
 }
 
@@ -153,11 +168,13 @@ static const struct xdg_surface_listener xdg_surface_listener = {
 static void toplevel_configure(void *data, struct xdg_toplevel *toplevel,
         int32_t w, int32_t h, struct wl_array *states) {
     (void)data; (void)toplevel;
-    g_maximized = false;
+    g_maximized = g_suspended = false;
     uint32_t *state;
     wl_array_for_each(state, states) {
         if (*state == XDG_TOPLEVEL_STATE_MAXIMIZED)
             g_maximized = true;
+        else if (*state == XDG_TOPLEVEL_STATE_SUSPENDED)
+            g_suspended = true;
     }
     if (w > 0) g_width = w;
     if (h > 0) g_height = h;
@@ -208,7 +225,7 @@ static void registry_global(void *data, struct wl_registry *reg,
         g_shm = wl_registry_bind(reg, name, &wl_shm_interface, 1);
     } else if (strcmp(interface, xdg_wm_base_interface.name) == 0) {
         g_xdg_wm_base = wl_registry_bind(reg, name,
-            &xdg_wm_base_interface, 5);
+            &xdg_wm_base_interface, 6);
         xdg_wm_base_add_listener(g_xdg_wm_base, &xdg_wm_base_listener, NULL);
     }
 }
@@ -226,6 +243,8 @@ static const struct wl_registry_listener registry_listener = {
 int main(int argc, char *argv[]) {
     if (argc == 3 && strcmp(argv[1], "--geometry-offset") == 0)
         g_report = argv[2];
+    else if (argc == 3 && strcmp(argv[1], "--suspend-log") == 0)
+        g_suspend_log = argv[2];
     else if (argc != 1)
         return 1;
 

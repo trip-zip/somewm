@@ -14,6 +14,7 @@ All notable changes to somewm will be documented in this file.
 - `screen.tree`, `client.parent` and `client.children` expose the compositor's node tree. Client nodes can be reordered among their siblings.
 - While the session is locked, a lock cover's node reports `layer` as `lock_cover` and the lock surface's node as `lock_surface`.
 - The bundled lockscreen shows the number of failed attempts, a countdown while PAM delays the next attempt, and PAM's message when it sends one, such as an account lockout.
+- `require("somewm").memory.stats()` reports the compositor's resident size and the bytes held by the Lua heap, the renderer's pixel buffers, the layout arenas, the wallpaper and the C heap.
 
 ### Changed
 
@@ -34,6 +35,9 @@ All notable changes to somewm will be documented in this file.
 
 ### Fixed
 
+- A focused window moved to another screen with `c:move_to_screen()` keeps the focus. Before, a window already on that screen took the focus and the moved window was marked urgent.
+- Every key binding that matches a key press or release now runs, the most recently added first. Before, only the first one added ran, so a second binding on the same keys did nothing.
+- Unplugging a monitor repeatedly no longer grows `awful.permissions.saved_tags`. Each removal replaces that output's saved tags.
 - Scrolling, or releasing a button, over a layer surface or an X11 menu no longer fires root or client button bindings.
 - A button binding with the `"Any"` modifier fires once per press, and works on the desktop.
 - A click right after a pointer motion goes to the window under the pointer instead of the window the pointer just left.
@@ -50,6 +54,11 @@ All notable changes to somewm will be documented in this file.
 - Notifications no longer cover a wibar on the same screen edge.
 - Releasing a mouse button over a wibox or a root binding no longer leaves the button held, which made later clicks do nothing.
 - Pointer lock and confinement work on layer-shell surfaces, and a layer surface that gives up the keyboard can get it back.
+- `selection.watcher`, `selection.acquire` and `selection.getter` deliver their signals (`selection_changed`, `request`, `release`, `data`, `data_end`). None of them reached a config before.
+- A config that scans `.desktop` files at startup, or uses lgi's `Gio.Async`, no longer ends the session at random with `attempt to call a number value` under LuaJIT.
+- A client restored from minimized or hidden draws at its new size again instead of keeping its old, smaller frame.
+- The screen no longer flickers on NVIDIA GPUs.
+- Logging in through a display manager works again after a login session ended without stopping somewm. Before, each login failed with "A somewm session is already running." until the user manager stopped.
 
 ## [2.1.2] - 2026-11-06
 
