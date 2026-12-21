@@ -35,6 +35,7 @@ All notable changes to somewm will be documented in this file.
 
 ### Fixed
 
+- Calling `client:unmanage()` on a Wayland window no longer crashes the compositor.
 - somewm no longer crashes on exit when XWayland failed to start.
 - A focused window moved to another screen with `c:move_to_screen()` keeps the focus. Before, a window already on that screen took the focus and the moved window was marked urgent.
 - Every key binding that matches a key press or release now runs, the most recently added first. Before, only the first one added ran, so a second binding on the same keys did nothing.

@@ -211,9 +211,6 @@ initialcommitnotify(struct wl_listener *listener, void *data)
 	if (!c->surface.xdg && !((struct wlr_surface *)data)->mapped) {
 		struct wlr_xdg_toplevel_decoration_v1 *deco = c->decoration;
 
-		if (c->configure_retry)
-			wl_event_source_remove(c->configure_retry);
-		c->configure_retry = NULL;
 		client_remove_all_listeners(c);
 		createnotify(NULL, wlr_xdg_toplevel_try_from_wlr_surface(data));
 		if (deco)
@@ -479,6 +476,8 @@ createdecoration(struct wl_listener *listener, void *data)
 {
 	struct wlr_xdg_toplevel_decoration_v1 *deco = data;
 	Client *c = deco->toplevel->base->data;
+	if (!c)
+		return;
 	c->decoration = deco;
 
 	LISTEN(&deco->events.request_mode, &c->set_decoration_mode, requestdecorationmode);
@@ -593,14 +592,31 @@ destroydecoration(struct wl_listener *listener, void *data)
 
 struct wl_list unmapped_clients = { &unmapped_clients, &unmapped_clients };
 
-/** Remove all wl_listeners from a client.
- * Extracted from destroynotify's cleanup path. Handles XDG vs XWayland,
- * mapped vs unmapped states, decoration, and foreign_toplevel listeners.
- * Used by hot-reload to detach clients from wlroots signals before Lua GC.
+static void
+client_destroy_toplevel_handle(Client *c)
+{
+	if (!c->toplevel_handle)
+		return;
+	wl_list_remove(&c->foreign_request_activate.link);
+	wl_list_remove(&c->foreign_request_close.link);
+	wl_list_remove(&c->foreign_request_fullscreen.link);
+	wl_list_remove(&c->foreign_request_maximize.link);
+	wl_list_remove(&c->foreign_request_minimize.link);
+	wlr_foreign_toplevel_handle_v1_destroy(c->toplevel_handle);
+	c->toplevel_handle = NULL;
+}
+
+/** Remove all wl_listeners and timers from a client.
+ * Handles XDG vs XWayland, mapped vs unmapped states, decoration,
+ * foreign_toplevel listeners, and the configure retry timer.
  */
 void
 client_remove_all_listeners(client_t *c)
 {
+	if (c->configure_retry) {
+		wl_event_source_remove(c->configure_retry);
+		c->configure_retry = NULL;
+	}
 	wl_list_remove(&c->destroy.link);
 	wl_list_remove(&c->set_title.link);
 	wl_list_remove(&c->request_fullscreen.link);
@@ -634,15 +650,7 @@ client_remove_all_listeners(client_t *c)
 		wl_list_remove(&c->minimize.link);
 	}
 	/* Clean up foreign toplevel handle if not already done by unmapnotify */
-	if (c->toplevel_handle) {
-		wl_list_remove(&c->foreign_request_activate.link);
-		wl_list_remove(&c->foreign_request_close.link);
-		wl_list_remove(&c->foreign_request_fullscreen.link);
-		wl_list_remove(&c->foreign_request_maximize.link);
-		wl_list_remove(&c->foreign_request_minimize.link);
-		wlr_foreign_toplevel_handle_v1_destroy(c->toplevel_handle);
-		c->toplevel_handle = NULL;
-	}
+	client_destroy_toplevel_handle(c);
 	/* Clean up decoration listeners if decoration exists */
 	if (c->decoration) {
 		wl_list_remove(&c->set_decoration_mode.link);
@@ -722,10 +730,6 @@ destroynotify(struct wl_listener *listener, void *data)
 	Client *c = wl_container_of(listener, c, destroy);
 	bool already_unmanaged;
 	int i;
-
-	if (c->configure_retry)
-		wl_event_source_remove(c->configure_retry);
-	c->configure_retry = NULL;
 
 	/* Safety: If Lua state destroyed during cleanup, skip client_unmanage()
 	 * which emits signals. This should never happen with correct cleanup
@@ -1606,6 +1610,10 @@ static int
 configure_retry(void *data)
 {
 	Client *c = data;
+
+	if (!c->surface.xdg)
+		return 0;
+
 	struct wlr_xdg_toplevel_state *acked = &c->surface.xdg->toplevel->current;
 
 	if (!client_surface(c)->mapped || c->resize || !c->committed_width
@@ -1833,6 +1841,69 @@ setmon(Client *c, Monitor *m, uint32_t newtags)
 	/* Note: focusclient() removed - Lua handles focus via request::activate signals */
 }
 
+static void
+client_clear_surface_focus(Client *c)
+{
+	struct wlr_surface *surface = client_has_surface(c) ? client_surface(c) : NULL;
+	Client *kfc = NULL;
+	Client *pfc = NULL;
+
+	if (seat && seat->keyboard_state.focused_surface
+			&& (seat->keyboard_state.focused_surface == surface
+				|| (toplevel_from_wlr_surface(
+						seat->keyboard_state.focused_surface,
+						&kfc, NULL) >= 0 && kfc == c)))
+		wlr_seat_keyboard_clear_focus(seat);
+
+	if (seat && seat->pointer_state.focused_surface
+			&& (seat->pointer_state.focused_surface == surface
+				|| (toplevel_from_wlr_surface(
+						seat->pointer_state.focused_surface,
+						&pfc, NULL) >= 0 && pfc == c)))
+		wlr_seat_pointer_notify_clear_focus(seat);
+}
+
+static void
+client_finish_unmap(Client *c, bool detach)
+{
+	if (detach) {
+		/* Remove listeners before client_node_destroy() clears c->surface_node,
+		 * which client_remove_all_listeners() checks to unlink c->commit. */
+		client_remove_all_listeners(c);
+		if (c->surface.xdg)
+			c->surface.xdg->data = NULL;
+	} else if (c->client_type == XDGShell) {
+		wl_list_remove(&c->commit.link);
+	}
+
+	client_node_destroy(c);
+
+	if (c == exclusive_focus) {
+		exclusive_focus = NULL;
+		focus_restore(c->mon ? c->mon : selmon);
+	}
+
+	printstatus();
+	motionnotify(0, NULL, 0, 0, 0, 0);
+}
+
+void
+client_detach_xdg(Client *c)
+{
+	if (!c || c->client_type != XDGShell)
+		return;
+
+	client_clear_surface_focus(c);
+
+	if (c->surface.xdg) {
+		struct wlr_xdg_popup *popup, *tmp;
+		wl_list_for_each_safe(popup, tmp, &c->surface.xdg->popups, link)
+			wlr_xdg_popup_destroy(popup);
+	}
+
+	client_finish_unmap(c, true);
+}
+
 void
 unmapnotify(struct wl_listener *listener, void *data)
 {
@@ -1851,33 +1922,17 @@ unmapnotify(struct wl_listener *listener, void *data)
 
 	some_event_queue_global(SIG_CLIENT_UNMAP);
 
-	if (c->toplevel_handle) {
-		wl_list_remove(&c->foreign_request_activate.link);
-		wl_list_remove(&c->foreign_request_close.link);
-		wl_list_remove(&c->foreign_request_fullscreen.link);
-		wl_list_remove(&c->foreign_request_maximize.link);
-		wl_list_remove(&c->foreign_request_minimize.link);
-		wlr_foreign_toplevel_handle_v1_destroy(c->toplevel_handle);
-		c->toplevel_handle = NULL;
-	}
+	client_destroy_toplevel_handle(c);
 
-	/* Clear seat keyboard focus to prevent focusclient() from trying to
-	 * deactivate this surface during focus restoration. The XDG surface
-	 * is already uninitialized by the time unmapnotify fires, so any
-	 * wlr_xdg_toplevel_set_activated() call would assert. */
-	if (globalconf.focus.client == c
-			&& seat->keyboard_state.focused_surface == client_surface(c))
-		wlr_seat_keyboard_clear_focus(seat);
+	/* Clear seat focus before client_unmanage() runs Lua focus restoration.
+	 * The XDG surface is already uninitialized when unmapnotify fires, so
+	 * wlr_xdg_toplevel_set_activated() on the old focused surface would assert. */
+	client_clear_surface_focus(c);
 
 	if (client_is_unmanaged(c)) {
-
 		if (globalconf.focus.client == c) {
 			globalconf.focus.client = NULL;
 			globalconf.focus.need_update = true;
-		}
-		if (c == exclusive_focus) {
-			exclusive_focus = NULL;
-			focus_restore(c->mon ? c->mon : selmon);
 		}
 	} else {
 		/* AwesomeWM pattern: call client_unmanage() from unmapnotify.
@@ -1891,14 +1946,7 @@ unmapnotify(struct wl_listener *listener, void *data)
 			wl_list_insert(&unmapped_clients, &c->unmapped_link);
 	}
 
-	if (c->client_type == XDGShell) {
-		wl_list_remove(&c->commit.link);
-	}
-
-	client_node_destroy(c);
-
-	printstatus();
-	motionnotify(0, NULL, 0, 0, 0, 0);
+	client_finish_unmap(c, false);
 }
 
 void

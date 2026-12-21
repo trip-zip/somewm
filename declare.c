@@ -875,6 +875,8 @@ hit_accept(void *user, const struct render_node_view *v, double sx, double sy)
 		if (!surface)
 			return false;
 		type = toplevel_from_wlr_surface(p->popup->base->surface, &c, &l);
+		if (type < 0)
+			return false;
 		*out = (struct declare_hit) {
 			type == LayerShell ? DECLARE_KIND_LAYER : DECLARE_KIND_CLIENT,
 			type == LayerShell ? (void *)l : (void *)c, surface, sub_x, sub_y };

@@ -60,13 +60,15 @@ toplevel_from_wlr_surface(struct wlr_surface *s, Client **pc, LayerSurface **pl)
 
 	if ((xsurface = wlr_xwayland_surface_try_from_wlr_surface(root_surface))) {
 		c = xsurface->data;
-		type = c->client_type;
+		if (c)
+			type = c->client_type;
 		goto end;
 	}
 
 	if ((layer_surface = wlr_layer_surface_v1_try_from_wlr_surface(root_surface))) {
 		l = layer_surface->data;
-		type = LayerShell;
+		if (l)
+			type = LayerShell;
 		goto end;
 	}
 
@@ -87,7 +89,8 @@ toplevel_from_wlr_surface(struct wlr_surface *s, Client **pc, LayerSurface **pl)
 			break;
 		case WLR_XDG_SURFACE_ROLE_TOPLEVEL:
 			c = xdg_surface->data;
-			type = c->client_type;
+			if (c)
+				type = c->client_type;
 			goto end;
 		case WLR_XDG_SURFACE_ROLE_NONE:
 			return -1;

@@ -2994,6 +2994,8 @@ client_unmanage(client_t *c, client_unmanage_t reason)
     /* Invalidate client (matches AwesomeWM timing: AFTER signals).
      * For XDGShell clients, clear surface pointer. For X11 clients, clear window. */
     if (c->client_type == XDGShell) {
+        if (reason == CLIENT_UNMANAGE_USER)
+            client_detach_xdg(c);
         c->surface.xdg = NULL;
     }
     else if (c->client_type == X11) {
