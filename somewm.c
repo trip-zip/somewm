@@ -1283,9 +1283,9 @@ cleanup(void)
 	/* Remove XWayland listeners then destroy, matching the backend pattern.
 	 * wlroots 0.19 asserts listener lists are empty at destroy time.
 	 * Must happen before wl_display_destroy_clients(). */
-	wl_list_remove(&new_xwayland_surface.link);
-	wl_list_remove(&xwayland_ready.link);
 	if (xwayland) {
+		wl_list_remove(&new_xwayland_surface.link);
+		wl_list_remove(&xwayland_ready.link);
 		wlr_xwayland_destroy(xwayland);
 		xwayland = NULL;
 	}
