@@ -9,7 +9,7 @@
 
 -include .local.mk
 
-.PHONY: all install uninstall clean setup reconfigure check-qa test test-unit test-check test-signal test-integration test-orchestrator test-restart test-one-restart test-asan test-one test-visual test-one-visual test-ci test-fast build-test build-bench bench-run bench-run-live bench-flamegraph bench-diff bench-heaptrack
+.PHONY: all install uninstall clean setup reconfigure check-qa test test-unit test-check test-signal test-exit-no-xwayland test-integration test-orchestrator test-restart test-one-restart test-asan test-one test-visual test-one-visual test-ci test-fast build-test build-bench bench-run bench-run-live bench-flamegraph bench-diff bench-heaptrack
 
 # Default build: optimized release, no sanitizers
 all:
@@ -49,7 +49,7 @@ reconfigure:
 # =============================================================================
 
 # Run all tests (fast, no ASAN)
-test: test-unit test-check test-signal test-orchestrator test-restart test-integration
+test: test-unit test-check test-signal test-exit-no-xwayland test-orchestrator test-restart test-integration
 
 # Lint the Lua tree with luacheck (mirrors AwesomeWM's make check-qa)
 check-qa:
@@ -67,6 +67,10 @@ test-check: build-test
 # SIGTERM regression test (issue 613): a headless somewm must exit on SIGTERM
 test-signal: build-test
 	@./tests/test-signal-term.sh ./build-test/somewm
+
+# somewm exits cleanly when XWayland could not start
+test-exit-no-xwayland: build-test
+	@./tests/test-exit-without-xwayland.sh ./build-test/somewm
 
 # Test orchestrator (somewm-client test ...): spawns headless nested compositor
 test-orchestrator: build-test
