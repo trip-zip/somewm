@@ -983,9 +983,13 @@ motionnotify(uint32_t time, struct wlr_input_device *device, double dx, double d
 	}
 
 	/* If mousegrabber is active, route event to Lua callback (AwesomeWM behavior:
-	 * check mousegrabber BEFORE enter/leave signals to filter them during grabs) */
-	if (event_handle_mousegrabber(cursor->x, cursor->y, 0))
+	 * check mousegrabber BEFORE enter/leave signals to filter them during grabs).
+	 * A focus refresh (time == 0) is no mouse event for the callback. */
+	if (mousegrabber_isrunning()) {
+		if (time)
+			event_handle_mousegrabber(cursor->x, cursor->y, 0);
 		return; /* Don't process event further (skip enter/leave signals, pointerfocus) */
+	}
 
 	/* Track which object is under the cursor and emit enter/leave/move signals
 	 * (only when mousegrabber is NOT active - filtered above) */
