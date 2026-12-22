@@ -148,6 +148,18 @@ function clay.describe(c, allocation, order)
         pixels.w, pixels.h, pixels.wsrc, pixels.hsrc = committed.width, committed.height, "protocol", "protocol"
         pixels.wmin, pixels.wmax, pixels.hmin, pixels.hmax = nil, nil, nil, nil
         slot.w, slot.h, slot.wsrc, slot.hsrc = committed.width, committed.height, "protocol", "protocol"
+    elseif floating then
+        -- Past a size hint the slot takes the hint and the frame fits it.
+        local chrome = {w = 2 * bw + (left and left.w or 0) + (right and right.w or 0),
+            h = 2 * bw + (top and top.h or 0) + (bottom and bottom.h or 0)}
+        for axis, extent in pairs(chrome) do
+            local content = frame[axis] - extent
+            local size = math.max(math.min(content, pixels[axis .. "max"] or content), pixels[axis .. "min"] or 0)
+            if size ~= content then
+                slot[axis], slot[axis .. "src"] = size, "protocol"
+                frame[axis], frame[axis .. "src"] = "fit", "protocol"
+            end
+        end
     end
     local radius = fullscreen and 0 or shape_radius(c)
     local path = not fullscreen and radius == nil
