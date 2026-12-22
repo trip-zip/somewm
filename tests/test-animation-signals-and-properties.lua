@@ -17,7 +17,10 @@ local function dump()
 end
 
 local function pixel(x, y)
-    return capture.read(surface(s.content), x, y)
+    local shot = surface(s.content)
+    local r, g, b, a = capture.read(shot, x, y)
+    shot:finish()
+    return r, g, b, a
 end
 
 runner.run_async(function()
@@ -86,13 +89,15 @@ runner.run_async(function()
     local fg_wb = wibox {screen = s, x = 0, y = 200, width = 200, height = 60,
         visible = true, ontop = true, shadow = false, bg = '#000000', widget = fg_wrap}
     local function max_box_red()
+        local shot = surface(s.content)
         local best = 0
         for px = 5, 120, 5 do
             for py = 210, 250, 5 do
-                local r = pixel(px, py)
+                local r = capture.read(shot, px, py)
                 if r > best then best = r end
             end
         end
+        shot:finish()
         return best
     end
     assert(async.wait_for_condition(function() local r = max_box_red(); return r >= 24 and r <= 40 end, 2, 0.05),
