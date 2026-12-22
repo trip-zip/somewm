@@ -6,7 +6,8 @@ Usage: python3 x11_override_redirect.py <WM_CLASS> [x y width height]
 Creates an override_redirect=True window, which bypasses the window manager.
 This is what Wine, Steam, and other X11 apps use for popup menus and tooltips.
 
-The window stays mapped until SIGTERM is received.
+SIGUSR1 unmaps the window but keeps it, like a closed menu. SIGTERM ends the
+helper.
 """
 
 import ctypes
@@ -85,6 +86,9 @@ x11.XStoreName.restype = ctypes.c_int
 x11.XMapWindow.argtypes = [Display_p, Window]
 x11.XMapWindow.restype = ctypes.c_int
 
+x11.XUnmapWindow.argtypes = [Display_p, Window]
+x11.XUnmapWindow.restype = ctypes.c_int
+
 x11.XFlush.argtypes = [Display_p]
 x11.XFlush.restype = ctypes.c_int
 
@@ -105,6 +109,11 @@ CopyFromParent = 0
 
 dpy = None
 win = None
+
+def handle_unmap(signum, frame):
+    """SIGUSR1: Unmap without destroying."""
+    x11.XUnmapWindow(dpy, win)
+    x11.XFlush(dpy)
 
 def handle_term(signum, frame):
     """SIGTERM: Clean exit."""
@@ -161,15 +170,16 @@ def main():
     # Set title
     x11.XStoreName(dpy, win, wm_class.encode())
 
+    # Install signal handlers
+    signal.signal(signal.SIGUSR1, handle_unmap)
+    signal.signal(signal.SIGTERM, handle_term)
+
     # Map window
     x11.XMapWindow(dpy, win)
     x11.XFlush(dpy)
 
     print("[x11_override_redirect] mapped: class=%s override_redirect=1 geom=%dx%d+%d+%d"
           % (wm_class, ww, wh, wx, wy), file=sys.stderr)
-
-    # Install signal handlers
-    signal.signal(signal.SIGTERM, handle_term)
 
     # Block until killed
     while True:
