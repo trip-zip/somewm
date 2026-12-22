@@ -956,10 +956,8 @@ motionnotify(uint32_t time, struct wlr_input_device *device, double dx, double d
 		struct wlr_surface *source_surface = client_surface(drag_source_client);
 		if (source_surface) {
 			double fx, fy;
-			cursor_to_client_coordinates(drag_source_client, &fx, &fy);
-			if (seat->pointer_state.focused_surface != source_surface)
-				wlr_seat_pointer_notify_enter(seat, source_surface, fx, fy);
-			wlr_seat_pointer_notify_motion(seat, time, fx, fy);
+			if (declare_surface_coords(source_surface, cursor->x, cursor->y, &fx, &fy))
+				pointerfocus(drag_source_client, source_surface, fx, fy, time);
 		}
 		return;
 	}
@@ -1470,17 +1468,21 @@ cursorconstrain(struct wlr_pointer_constraint_v1 *constraint)
 void
 cursorwarptohint(void)
 {
-	Client *c = NULL;
 	double sx = active_constraint->current.cursor_hint.x;
 	double sy = active_constraint->current.cursor_hint.y;
+	double x0, y0, x1, y1;
 
-	toplevel_from_wlr_surface(active_constraint->surface, &c, NULL);
-	if (c && active_constraint->current.cursor_hint.enabled) {
-		wlr_cursor_warp(cursor, NULL, sx + c->geometry.x + client_border(c),
-			sy + c->geometry.y + client_border(c));
-		wlr_seat_pointer_warp(active_constraint->seat, sx, sy);
-		declare_cursor_changed();
-	}
+	/* The layout-to-surface transformation is affine; invert it from
+	 * two points. */
+	if (!active_constraint->current.cursor_hint.enabled
+			|| !declare_surface_coords(active_constraint->surface, 0, 0, &x0, &y0)
+			|| !declare_surface_coords(active_constraint->surface, 1, 1, &x1, &y1)
+			|| x1 == x0 || y1 == y0)
+		return;
+
+	wlr_cursor_warp(cursor, NULL, (sx - x0) / (x1 - x0), (sy - y0) / (y1 - y0));
+	wlr_seat_pointer_warp(active_constraint->seat, sx, sy);
+	declare_cursor_changed();
 }
 
 void
@@ -2359,8 +2361,6 @@ touchnotifymotion(struct wl_listener *listener, void *data)
 	struct InputSettings s;
 	struct wlr_touch_point *point;
 	struct wlr_surface *surface;
-	Client *c = NULL;
-	LayerSurface *l = NULL;
 	double lx, ly, sx, sy;
 
 	(void)listener;
@@ -2387,11 +2387,8 @@ touchnotifymotion(struct wl_listener *listener, void *data)
 	 * mirrors how motionnotify() keeps a held mouse button pinned to its
 	 * focused surface while the cursor roams elsewhere. */
 	surface = point->surface;
-	if (!surface || toplevel_from_wlr_surface(surface, &c, &l) < 0)
+	if (!surface || !declare_surface_coords(surface, lx, ly, &sx, &sy))
 		return;
-
-	sx = lx - (l ? (l->geom.x + l->mon->m.x) : c->geometry.x);
-	sy = ly - (l ? (l->geom.y + l->mon->m.y) : c->geometry.y);
 
 	wlr_seat_touch_notify_motion(seat, event->time_msec, event->touch_id, sx, sy);
 }

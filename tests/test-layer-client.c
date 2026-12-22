@@ -55,6 +55,8 @@ static struct zwp_locked_pointer_v1 *g_lock;
 static struct zwp_confined_pointer_v1 *g_confine;
 static const char *g_constraint_mode;
 static const char *g_constraint_marker;
+static bool g_cursor_hint;
+static double g_cursor_hint_x, g_cursor_hint_y;
 
 static bool g_inhibit_shortcuts;
 static struct zwp_keyboard_shortcuts_inhibit_manager_v1 *g_inhibit_manager;
@@ -69,8 +71,15 @@ static void constraint_event(const char *event) {
 }
 
 static void pointer_locked(void *data, struct zwp_locked_pointer_v1 *lock) {
-    (void)data; (void)lock;
+    (void)data;
     constraint_event("locked");
+    if (!g_cursor_hint) return;
+    /* The hint applies on commit; the compositor warps to it on destroy. */
+    zwp_locked_pointer_v1_set_cursor_position_hint(lock,
+        wl_fixed_from_double(g_cursor_hint_x), wl_fixed_from_double(g_cursor_hint_y));
+    wl_surface_commit(g_surface);
+    zwp_locked_pointer_v1_destroy(lock);
+    constraint_event("released");
 }
 
 static void pointer_unlocked(void *data, struct zwp_locked_pointer_v1 *lock) {
@@ -368,6 +377,7 @@ static void print_usage(const char *prog) {
     fprintf(stderr, "                        (default: exclusive)\n");
     fprintf(stderr, "  --constrain MODE      Persistent pointer constraint: lock|confine\n");
     fprintf(stderr, "  --constraint-marker P Append constraint events to P\n");
+    fprintf(stderr, "  --cursor-hint X,Y     With lock: set this hint, then release the lock\n");
     fprintf(stderr, "  --inhibit-shortcuts   Inhibit compositor shortcuts before the first commit\n");
     fprintf(stderr, "  SIGUSR1 drops keyboard interactivity. SIGUSR2 requests exclusive.\n");
     fprintf(stderr, "  --pointer-marker PATH Write \"entered\\n\" to PATH on wl_pointer.enter\n");
@@ -409,6 +419,12 @@ int main(int argc, char *argv[]) {
             g_inhibit_shortcuts = true;
         } else if (strcmp(argv[i], "--constraint-marker") == 0 && i + 1 < argc) {
             g_constraint_marker = argv[++i];
+        } else if (strcmp(argv[i], "--cursor-hint") == 0 && i + 1 < argc) {
+            if (sscanf(argv[++i], "%lf,%lf", &g_cursor_hint_x, &g_cursor_hint_y) != 2) {
+                print_usage(argv[0]);
+                return 1;
+            }
+            g_cursor_hint = true;
         } else if (strcmp(argv[i], "--color") == 0 && i + 1 < argc) {
             g_color = (uint32_t)strtoul(argv[++i], NULL, 16);
         } else if (strcmp(argv[i], "--layer") == 0 && i + 1 < argc) {
