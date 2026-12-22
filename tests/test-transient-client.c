@@ -24,6 +24,8 @@
  * With --resize-on-usr1 WxH[,WxH...], each SIGUSR1 draws the next size in
  * the list on its own, with no configure asking for it. A size ending in !
  * is kept: later configures are answered at it.
+ * With --hints-on-usr1 MINWxMINH-MAXWxMAXH[,...], each SIGUSR1 sets the
+ * next min and max size and commits without a new buffer.
  */
 
 #include <errno.h>
@@ -49,6 +51,7 @@ static struct wl_subsurface *g_subsurface;
 static bool g_subsurfaces;
 static bool g_late_parent;
 static char *g_resizes;
+static char *g_hints;
 static bool g_hold;
 static volatile sig_atomic_t g_remove_child;
 static struct xdg_wm_base *g_xdg_wm_base;
@@ -308,6 +311,11 @@ int main(int argc, char *argv[]) {
         argc -= 2;
         argv += 2;
     }
+    if (argc > 2 && strcmp(argv[1], "--hints-on-usr1") == 0) {
+        g_hints = argv[2];
+        argc -= 2;
+        argv += 2;
+    }
     if (argc > 1 && strcmp(argv[1], "--subsurfaces") == 0) {
         g_subsurfaces = true;
         argc--;
@@ -392,6 +400,16 @@ int main(int argc, char *argv[]) {
             if (!buffer) abort();
             wl_surface_attach(g_parent_surface, buffer, 0, 0);
             wl_surface_damage_buffer(g_parent_surface, 0, 0, g_width, g_height);
+            wl_surface_commit(g_parent_surface);
+        } else if (g_hints && g_spawn_child) {
+            int minw, minh, maxw, maxh;
+            g_spawn_child = false;
+            if (sscanf(g_hints, "%dx%d-%dx%d", &minw, &minh, &maxw, &maxh) != 4)
+                abort();
+            char *next = strchr(g_hints, ',');
+            g_hints = next ? next + 1 : g_hints;
+            xdg_toplevel_set_min_size(g_parent_toplevel, minw, minh);
+            xdg_toplevel_set_max_size(g_parent_toplevel, maxw, maxh);
             wl_surface_commit(g_parent_surface);
         } else if (g_late_parent && (g_spawn_child || g_remove_child)) {
 			if (g_spawn_child)
