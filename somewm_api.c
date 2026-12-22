@@ -60,20 +60,6 @@ some_get_focused_client(void)
 	return globalconf.focus.client;
 }
 
-Client *
-some_client_at(double lx, double ly)
-{
-
-	foreach(client, globalconf.clients) {
-		Client *c = *client;
-		if (c->geometry.x <= lx && lx < c->geometry.x + c->geometry.width &&
-		    c->geometry.y <= ly && ly < c->geometry.y + c->geometry.height) {
-			return c;
-		}
-	}
-	return NULL;
-}
-
 /*
  * Monitor API Implementation
  */
@@ -652,11 +638,13 @@ some_button_state_mask(void)
 Client *
 some_object_under_cursor(void)
 {
+	Client *c = NULL;
+
 	if (!cursor)
 		return NULL;
 
-	/* Use existing some_client_at function */
-	return some_client_at(cursor->x, cursor->y);
+	xytonode(cursor->x, cursor->y, NULL, &c, NULL, NULL, NULL, NULL, NULL);
+	return c;
 }
 
 /*
