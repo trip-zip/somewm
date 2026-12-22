@@ -174,8 +174,8 @@ typedef struct {
 	struct wl_list link;
 } TrackedTabletTool;
 
-/* The tablet whose tool last moved the cursor, until a pointer moves it or
- * the tool leaves proximity. */
+/* The tablet whose tool last moved the cursor, until a pointer moves or
+ * clicks, or the tool leaves proximity. */
 static TrackedTablet *cursor_tablet;
 
 static bool
@@ -621,6 +621,11 @@ buttonpress(struct wl_listener *listener, void *data)
 	struct wlr_pointer_button_event *event = data;
 	struct pointer_owner owner = {0};
 	struct pointer_press press = {0};
+
+	/* A pointer's button takes the cursor from the tool, as its motion does.
+	 * Emulated presses carry no pointer. */
+	if (event->pointer)
+		cursor_tablet = NULL;
 
 	/* Taken before the grabber check below: a release the grabber takes
 	 * must not leave its press behind. */
