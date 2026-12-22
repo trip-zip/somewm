@@ -17,7 +17,8 @@
  * cursor surface of that size and hotspot (wl_pointer.set_cursor).
  *
  * With --drag-icon the first button press starts a drag with a mapped 32x32
- * icon surface (wl_data_device.start_drag).
+ * icon surface (wl_data_device.start_drag), and every motion of the drag is
+ * logged with its time: drag_motion <time> <sx> <sy>
  *
  * With --input-region WxH+X+Y only that box of the surface accepts input. The
  * rest is a hole, and a pointer there belongs to whatever is below.
@@ -143,6 +144,42 @@ static void pointer_leave(void *data, struct wl_pointer *ptr, uint32_t serial,
     log_event("leave");
 }
 
+static void drag_offer(void *data, struct wl_data_device *dev, struct wl_data_offer *offer) {
+    (void)data; (void)dev; (void)offer;
+}
+
+static void drag_enter(void *data, struct wl_data_device *dev, uint32_t serial,
+        struct wl_surface *surface, wl_fixed_t sx, wl_fixed_t sy, struct wl_data_offer *offer) {
+    (void)data; (void)dev; (void)serial; (void)surface; (void)sx; (void)sy; (void)offer;
+}
+
+static void drag_leave(void *data, struct wl_data_device *dev) {
+    (void)data; (void)dev;
+}
+
+static void drag_motion(void *data, struct wl_data_device *dev, uint32_t time,
+        wl_fixed_t sx, wl_fixed_t sy) {
+    (void)data; (void)dev;
+    log_event("drag_motion %u %d %d", time, wl_fixed_to_int(sx), wl_fixed_to_int(sy));
+}
+
+static void drag_drop(void *data, struct wl_data_device *dev) {
+    (void)data; (void)dev;
+}
+
+static void drag_selection(void *data, struct wl_data_device *dev, struct wl_data_offer *offer) {
+    (void)data; (void)dev; (void)offer;
+}
+
+static const struct wl_data_device_listener data_device_listener = {
+    .data_offer = drag_offer,
+    .enter = drag_enter,
+    .leave = drag_leave,
+    .motion = drag_motion,
+    .drop = drag_drop,
+    .selection = drag_selection,
+};
+
 static void pointer_motion(void *data, struct wl_pointer *ptr, uint32_t time,
         wl_fixed_t sx, wl_fixed_t sy) {
     (void)data; (void)ptr; (void)time;
@@ -156,6 +193,7 @@ static void pointer_button(void *data, struct wl_pointer *ptr, uint32_t serial,
     if (g_drag_icon && !g_drag_surface && state == WL_POINTER_BUTTON_STATE_PRESSED) {
         g_drag_surface = wl_compositor_create_surface(g_compositor);
         g_data_device = wl_data_device_manager_get_data_device(g_data_device_manager, g_seat);
+        wl_data_device_add_listener(g_data_device, &data_device_listener, NULL);
         wl_data_device_start_drag(g_data_device, NULL, g_surface, g_drag_surface, serial);
         wl_surface_attach(g_drag_surface, create_buffer(32, 32, 0xFF00FF00u), 0, 0);
         wl_surface_damage_buffer(g_drag_surface, 0, 0, 32, 32);
