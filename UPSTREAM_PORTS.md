@@ -9,12 +9,22 @@ Since SomeWM is not a direct git fork, we manually port relevant changes from up
 | AwesomeWM PR | Description | Notes |
 |--------------|-------------|-------|
 | [#4122](https://github.com/awesomeWM/awesome/pull/4122) | Round placement margins and offsets to whole pixels | Ported here ahead of the upstream merge (somewm issue #715). Revisit if the AwesomeWM maintainers change the fix. |
-| [#4077](https://github.com/awesomeWM/awesome/pull/4077) | Decouple fullscreen stacking layer from focus | C-side (stack.c). Needs adaptation: somewm keeps the fullscreen layer when the focused client is on another screen, so the top-of-stack check must be per-screen. somewm also forces stack_windows() on focus change (somewm.c), which may already mask the upstream bug. |
+
+## Skipped
+
+| AwesomeWM PR | Description |
+|--------------|-------------|
+| [#4077](https://github.com/awesomeWM/awesome/pull/4077) | Decouple fullscreen stacking layer from focus |
+| [#4109](https://github.com/awesomeWM/awesome/pull/4109) | Use monotonic time instead of gettimeofday |
 
 ## Ported PRs
 
 | AwesomeWM PR | Description | SomeWM PR | Date |
 |--------------|-------------|-----------|------|
+| [#4148](https://github.com/awesomeWM/awesome/pull/4148) | Check sized icon directories before the directory root in geticonpath | (this PR) | 2026-12-25 |
+| [#4150](https://github.com/awesomeWM/awesome/pull/4150) | Accept every image type imagebox supports in awful.widget.button | (this PR) | 2026-12-25 |
+| [#4151](https://github.com/awesomeWM/awesome/pull/4151) | Apply overlapping declarative properties first, fix the background border mask | (this PR) | 2026-12-25 |
+| [#4132](https://github.com/awesomeWM/awesome/pull/4132) | Look up menubar icons in 256x256 directories | (this PR) | 2026-12-25 |
 | [#4126](https://github.com/awesomeWM/awesome/pull/4126) | Avoid O(n^2) output accumulation in easy_async | (this PR) | 2026-10-30 |
 | [#4118](https://github.com/awesomeWM/awesome/pull/4118) | Stop parsing group names after the layout list | (this PR) | 2026-09-16 |
 | [#4100](https://github.com/awesomeWM/awesome/pull/4100) | Revert #4036 (client_shape_input) | (this PR) | 2026-08-02 |
