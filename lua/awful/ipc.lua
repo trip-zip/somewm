@@ -17,6 +17,12 @@ local loadstring = loadstring or load
 
 local ipc = {}
 local commands = {}
+local command_meta = {}
+local payload_commands = {
+  ["exec"] = true,
+  ["eval"] = true,
+  ["notify"] = true,
+}
 
 -- Simple JSON encoder for IPC responses
 local function json_encode_value(val, indent, depth)
@@ -98,13 +104,266 @@ end
 -- Export for commands that want to return structured data
 ipc.json_encode = json_encode
 
+local function codepoint_to_utf8(cp)
+  if cp < 0x80 then
+    return string.char(cp)
+  elseif cp < 0x800 then
+    return string.char(
+      0xC0 + math.floor(cp / 0x40),
+      0x80 + (cp % 0x40)
+    )
+  elseif cp < 0x10000 then
+    return string.char(
+      0xE0 + math.floor(cp / 0x1000),
+      0x80 + (math.floor(cp / 0x40) % 0x40),
+      0x80 + (cp % 0x40)
+    )
+  elseif cp <= 0x10FFFF then
+    return string.char(
+      0xF0 + math.floor(cp / 0x40000),
+      0x80 + (math.floor(cp / 0x1000) % 0x40),
+      0x80 + (math.floor(cp / 0x40) % 0x40),
+      0x80 + (cp % 0x40)
+    )
+  end
+  error("Invalid Unicode code point: " .. tostring(cp))
+end
+
+local json_escapes = {
+  ['"'] = '"',
+  ['\\'] = '\\',
+  ['/'] = '/',
+  ['b'] = '\b',
+  ['f'] = '\f',
+  ['n'] = '\n',
+  ['r'] = '\r',
+  ['t'] = '\t',
+}
+
+local function json_decode(str)
+  if type(str) ~= "string" then
+    error("Expected JSON string")
+  end
+
+  local len = #str
+  local pos = 1
+
+  local function skip_ws()
+    local _, ws_end = str:find("^[ \t\r\n]+", pos)
+    if ws_end then
+      pos = ws_end + 1
+    end
+  end
+
+  local function fail(msg)
+    error(string.format("Invalid JSON at position %d: %s", pos, msg), 0)
+  end
+
+  local function parse_hex4()
+    local hex = str:sub(pos, pos + 3)
+    if #hex < 4 or not hex:match("^[0-9a-fA-F]+$") then
+      fail("invalid \\u escape")
+    end
+    pos = pos + 4
+    return tonumber(hex, 16)
+  end
+
+  local function parse_string()
+    if str:sub(pos, pos) ~= '"' then
+      fail("expected string")
+    end
+    pos = pos + 1
+    local parts = {}
+    local start = pos
+    while pos <= len do
+      local ch = str:sub(pos, pos)
+      local byte = ch:byte()
+      if byte < 0x20 then
+        fail("unescaped control character in string")
+      elseif ch == '"' then
+        if pos > start then
+          table.insert(parts, str:sub(start, pos - 1))
+        end
+        pos = pos + 1
+        return table.concat(parts)
+      elseif ch == '\\' then
+        if pos > start then
+          table.insert(parts, str:sub(start, pos - 1))
+        end
+        pos = pos + 1
+        if pos > len then
+          fail("unterminated escape sequence")
+        end
+        local esc = str:sub(pos, pos)
+        if json_escapes[esc] then
+          table.insert(parts, json_escapes[esc])
+          pos = pos + 1
+        elseif esc == 'u' then
+          pos = pos + 1
+          local cp = parse_hex4()
+          if cp >= 0xD800 and cp <= 0xDBFF then
+            if str:sub(pos, pos + 1) ~= '\\u' then
+              fail("missing low surrogate")
+            end
+            pos = pos + 2
+            local low = parse_hex4()
+            if low < 0xDC00 or low > 0xDFFF then
+              fail("invalid low surrogate")
+            end
+            cp = 0x10000 + (cp - 0xD800) * 0x400 + (low - 0xDC00)
+          elseif cp >= 0xDC00 and cp <= 0xDFFF then
+            fail("unexpected low surrogate")
+          end
+          table.insert(parts, codepoint_to_utf8(cp))
+        else
+          fail("invalid escape sequence '\\" .. esc .. "'")
+        end
+        start = pos
+      else
+        pos = pos + 1
+      end
+    end
+    fail("unterminated string")
+  end
+
+  local function parse_number()
+    local s, e = str:find("^%-?0%.[0-9]+[eE][+-]?[0-9]+", pos)
+    if not s then s, e = str:find("^%-?[1-9][0-9]*%.[0-9]+[eE][+-]?[0-9]+", pos) end
+    if not s then s, e = str:find("^%-?0[eE][+-]?[0-9]+", pos) end
+    if not s then s, e = str:find("^%-?[1-9][0-9]*[eE][+-]?[0-9]+", pos) end
+    if not s then s, e = str:find("^%-?0%.[0-9]+", pos) end
+    if not s then s, e = str:find("^%-?[1-9][0-9]*%.[0-9]+", pos) end
+    if not s then s, e = str:find("^%-?0", pos) end
+    if not s then s, e = str:find("^%-?[1-9][0-9]*", pos) end
+    if not s then
+      fail("invalid number")
+    end
+    local next_ch = str:sub(e + 1, e + 1)
+    if next_ch == '.' or next_ch == 'e' or next_ch == 'E' or next_ch:match("^[0-9]$") then
+      fail("invalid number")
+    end
+    local val = tonumber(str:sub(s, e))
+    if not val then
+      fail("invalid number")
+    end
+    pos = e + 1
+    return val
+  end
+
+  local parse_value
+
+  local function parse_array()
+    pos = pos + 1
+    skip_ws()
+    local arr = {}
+    local idx = 0
+    if str:sub(pos, pos) == ']' then
+      pos = pos + 1
+      return arr
+    end
+    while true do
+      skip_ws()
+      idx = idx + 1
+      arr[idx] = parse_value()
+      skip_ws()
+      local ch = str:sub(pos, pos)
+      if ch == ']' then
+        pos = pos + 1
+        return arr
+      elseif ch == ',' then
+        pos = pos + 1
+      else
+        fail("expected ',' or ']' in array")
+      end
+    end
+  end
+
+  local function parse_object()
+    pos = pos + 1
+    skip_ws()
+    local obj = {}
+    if str:sub(pos, pos) == '}' then
+      pos = pos + 1
+      return obj
+    end
+    while true do
+      skip_ws()
+      if str:sub(pos, pos) ~= '"' then
+        fail("expected string key in object")
+      end
+      local key = parse_string()
+      skip_ws()
+      if str:sub(pos, pos) ~= ':' then
+        fail("expected ':' after object key")
+      end
+      pos = pos + 1
+      skip_ws()
+      obj[key] = parse_value()
+      skip_ws()
+      local ch = str:sub(pos, pos)
+      if ch == '}' then
+        pos = pos + 1
+        return obj
+      elseif ch == ',' then
+        pos = pos + 1
+      else
+        fail("expected ',' or '}' in object")
+      end
+    end
+  end
+
+  parse_value = function()
+    skip_ws()
+    if pos > len then
+      fail("unexpected end of input")
+    end
+    local ch = str:sub(pos, pos)
+    if ch == '"' then
+      return parse_string()
+    elseif ch == '{' then
+      return parse_object()
+    elseif ch == '[' then
+      return parse_array()
+    elseif ch == '-' or ch:match("^[0-9]$") then
+      return parse_number()
+    elseif str:sub(pos, pos + 3) == "true" then
+      pos = pos + 4
+      return true
+    elseif str:sub(pos, pos + 4) == "false" then
+      pos = pos + 5
+      return false
+    elseif str:sub(pos, pos + 3) == "null" then
+      pos = pos + 4
+      return nil
+    end
+    fail("unexpected token")
+  end
+
+  local value = parse_value()
+  skip_ws()
+  if pos <= len then
+    fail("unexpected trailing characters")
+  end
+  return value
+end
+
+ipc.json_decode = json_decode
+
 --- Register a command handler
 -- @param name Command name (e.g., "tag.view")
 -- @param handler Function to execute command. Receives variadic args from command line.
 --                Should return nil on success or result string.
 --                Errors should be raised with error().
-function ipc.register(name, handler)
+-- @param meta Optional metadata table ({ usage, summary, description }) or summary string.
+function ipc.register(name, handler, meta)
   commands[name] = handler
+  if type(meta) == "table" then
+    command_meta[name] = meta
+  elseif type(meta) == "string" then
+    command_meta[name] = { summary = meta }
+  else
+    command_meta[name] = nil
+  end
 end
 
 --- Sentinel for handlers that produce a response asynchronously.
@@ -213,6 +472,7 @@ local function parse_command(command_string)
     ["lock"] = true,
     ["reload"] = true,
     ["restart"] = true,
+    ["rebuild"] = true,
     ["hotkeys"] = true,
     ["menubar"] = true,
     ["launcher"] = true,
@@ -220,6 +480,7 @@ local function parse_command(command_string)
     ["dpms"] = true,
     ["idle"] = true,
     ["commands"] = true,
+    ["help"] = true,
     ["subscribe"] = true,
   }
 
@@ -242,6 +503,122 @@ local function parse_command(command_string)
   return cmd_name, args
 end
 
+local function is_help_flag(arg)
+  return arg == "--help" or arg == "-h"
+end
+
+local function has_help_arg(args, only_first)
+  if only_first then
+    return is_help_flag(args[1])
+  end
+  for i = 1, #args do
+    if args[i] == "--" then
+      break
+    end
+    if is_help_flag(args[i]) then
+      return true
+    end
+  end
+  return false
+end
+
+local function format_single_help(cmd_name)
+  local meta = command_meta[cmd_name]
+  local display = cmd_name:gsub("%.", " ")
+  local usage = (meta and meta.usage) or display
+  local lines = {}
+  if meta and meta.summary and meta.summary ~= "" then
+    table.insert(lines, meta.summary)
+    table.insert(lines, "")
+  end
+  table.insert(lines, "Usage: somewm-client " .. usage)
+  if meta and meta.description and meta.description ~= "" then
+    table.insert(lines, "")
+    table.insert(lines, meta.description)
+  end
+  return table.concat(lines, "\n")
+end
+
+local function format_help(arg1, arg2)
+  if not arg1 then
+    local names = {}
+    for name in pairs(commands) do
+      table.insert(names, name)
+    end
+    table.sort(names)
+    local lines = {}
+    for _, name in ipairs(names) do
+      local meta = command_meta[name]
+      if meta and meta.summary and meta.summary ~= "" then
+        table.insert(lines, string.format("%s - %s", name:gsub("%.", " "), meta.summary))
+      else
+        table.insert(lines, (name:gsub("%.", " ")))
+      end
+    end
+    return table.concat(lines, "\n")
+  end
+
+  if arg2 then
+    local key = arg1 .. "." .. arg2
+    if not commands[key] then
+      error("Unknown command: " .. arg1 .. " " .. arg2)
+    end
+    return format_single_help(key)
+  end
+
+  if commands[arg1] then
+    return format_single_help(arg1)
+  end
+
+  local prefix = arg1 .. "."
+  local matches = {}
+  for name in pairs(commands) do
+    if name:sub(1, #prefix) == prefix then
+      table.insert(matches, name)
+    end
+  end
+  if #matches == 0 then
+    error("Unknown command: " .. arg1)
+  end
+  table.sort(matches)
+  local lines = {}
+  for _, name in ipairs(matches) do
+    local meta = command_meta[name]
+    local label = (meta and meta.usage) or name:gsub("%.", " ")
+    if meta and meta.summary and meta.summary ~= "" then
+      table.insert(lines, string.format("  %-30s %s", label, meta.summary))
+    else
+      table.insert(lines, "  " .. label)
+    end
+  end
+  return table.concat(lines, "\n")
+end
+
+local function format_dispatch_response(success, result, json_mode)
+  if not success then
+    if json_mode then
+      return json_encode({status = "error", error = tostring(result)}) .. "\n\n"
+    end
+    return string.format("ERROR %s\n\n", tostring(result))
+  end
+
+  if json_mode then
+    local response
+    if type(result) == "table" then
+      result.status = "ok"
+      response = result
+    else
+      response = {status = "ok", result = result or ""}
+    end
+    return json_encode(response) .. "\n\n"
+  end
+
+  if result and result ~= "" then
+    return string.format("OK\n%s\n\n", tostring(result))
+  end
+  return "OK\n\n"
+end
+
 --- Execute IPC command
 -- This is the main dispatcher called from C when a command is received.
 -- @param command_string Raw command string from socket
@@ -259,32 +636,44 @@ function ipc.dispatch(command_string, client_fd)
   local cmd_name, args = parse_command(command_string)
 
   if not cmd_name then
-    if json_mode then
-      return json_encode({status = "error", error = "Empty command"}) .. "\n\n"
-    end
-    return "ERROR Empty command\n\n"
+    return format_dispatch_response(false, "Empty command", json_mode)
   end
 
-  -- Handle subscribe specially (needs client_fd). Event-type arguments are
-  -- accepted and ignored: subscription is a per-fd flag in C, and every
-  -- subscriber gets every event. Filtering them is the client's job.
+  -- Defense-in-depth: intercept --help/-h before dispatching handlers,
+  -- including raw socket callers.
+  local help_group = cmd_name:match("^(.+)%.%-%-help$") or cmd_name:match("^(.+)%.%-h$")
+  if help_group then
+    local ok, res = pcall(format_help, help_group)
+    return format_dispatch_response(ok, res, json_mode)
+  end
+
   if cmd_name == "subscribe" then
+    if has_help_arg(args, false) then
+      return format_dispatch_response(
+        true,
+        "Stream compositor events until interrupted\n\nUsage: somewm-client subscribe [event_types...]",
+        json_mode
+      )
+    end
+    -- Handle subscribe specially (needs client_fd). Event-type arguments are
+    -- accepted and ignored: subscription is a per-fd flag in C, and every
+    -- subscriber gets every event. Filtering them is the client's job.
     if _ipc_subscribe then
       _ipc_subscribe(client_fd)
     end
-    if json_mode then
-      return json_encode({status = "ok", result = "Subscribed to events"}) .. "\n\n"
-    end
-    return "OK\nSubscribed to events\n\n"
+    return format_dispatch_response(true, "Subscribed to events", json_mode)
+  end
+
+  if has_help_arg(args, payload_commands[cmd_name] == true) then
+    local grp, sub = cmd_name:match("^([^%.]+)%.(.+)$")
+    local ok, res = pcall(format_help, grp or cmd_name, sub)
+    return format_dispatch_response(ok, res, json_mode)
   end
 
   -- Find handler
   local handler = commands[cmd_name]
   if not handler then
-    if json_mode then
-      return json_encode({status = "error", error = "Unknown command: " .. cmd_name}) .. "\n\n"
-    end
-    return string.format("ERROR Unknown command: %s\n\n", cmd_name)
+    return format_dispatch_response(false, "Unknown command: " .. cmd_name, json_mode)
   end
 
   -- Execute with error handling
@@ -295,11 +684,7 @@ function ipc.dispatch(command_string, client_fd)
   _current_json_mode = false
 
   if not success then
-    -- Error occurred
-    if json_mode then
-      return json_encode({status = "error", error = tostring(result)}) .. "\n\n"
-    end
-    return string.format("ERROR %s\n\n", tostring(result))
+    return format_dispatch_response(false, result, json_mode)
   end
 
   -- Handler claimed the fd for an async response. Returning nil tells C to
@@ -308,24 +693,7 @@ function ipc.dispatch(command_string, client_fd)
     return nil
   end
 
-  -- Success
-  if json_mode then
-    -- If result is a table, encode it directly; otherwise wrap in result field
-    local response
-    if type(result) == "table" then
-      result.status = "ok"
-      response = result
-    else
-      response = {status = "ok", result = result or ""}
-    end
-    return json_encode(response) .. "\n\n"
-  end
-
-  if result and result ~= "" then
-    return string.format("OK\n%s\n\n", tostring(result))
-  else
-    return "OK\n\n"
-  end
+  return format_dispatch_response(true, result, json_mode)
 end
 
 --- Broadcast an event to all subscribers
@@ -1380,8 +1748,7 @@ local function register_builtin_commands()
       error("Client not found: " .. id2)
     end
 
-    -- Use awful.client API (same as rc.lua)
-    awful_client.swap(c1, c2)
+    c1:swap(c2)
     return string.format("Swapped %s and %s", id1, id2)
   end)
 
@@ -1435,8 +1802,7 @@ local function register_builtin_commands()
       end
     end
 
-    -- Use awful.client API (same as rc.lua)
-    awful_client.setmaster(c)
+    c:to_primary_section()
     return "Zoomed client to master position"
   end)
 
@@ -1495,7 +1861,7 @@ local function register_builtin_commands()
       error("No focused screen")
     end
 
-    local master = awful_client.getmaster(s)
+    local master = awful_client.visible(s)[1]
     if not master then
       return "No master client"
     end
@@ -2681,36 +3047,12 @@ local function register_builtin_commands()
       -- Join all args (JSON might have spaces)
       local json_str = table.concat(args, " ")
 
-      -- Simple JSON parser (basic subset)
-      local function parse_json(str)
-        -- Try to use cjson if available
-        local cjson_ok, cjson = pcall(require, "cjson")
-        if cjson_ok then
-          return cjson.decode(str)
-        end
-
-        -- Fallback: use Lua's load to parse JSON-like Lua table
-        -- Replace JSON syntax with Lua syntax
-        str = str:gsub(':%s*"', ' = "')
-        str = str:gsub(':%s*(%d)', ' = %1')
-        str = str:gsub(':%s*true', ' = true')
-        str = str:gsub(':%s*false', ' = false')
-        str = str:gsub(':%s*null', ' = nil')
-        str = str:gsub(':%s*%[', ' = {')
-        str = str:gsub(':%s*{', ' = {')
-        str = str:gsub('%[', '{')
-        str = str:gsub('%]', '}')
-
-        local fn, err = load("return " .. str)
-        if not fn then
-          error("Invalid JSON: " .. (err or "parse error"))
-        end
-        return fn()
-      end
-
-      local ok, rule = pcall(parse_json, json_str)
+      local ok, rule = pcall(json_decode, json_str)
       if not ok then
         error("Failed to parse rule: " .. tostring(rule))
+      end
+      if type(rule) ~= "table" then
+        error("Failed to parse rule: expected JSON object")
       end
 
       -- Generate ID if not provided
@@ -3445,6 +3787,14 @@ local function register_builtin_commands()
     table.sort(names)
     return table.concat(names, "\n")
   end)
+
+  --- help [group] [command] - Show help for a command group or command
+  ipc.register("help", function(arg1, arg2)
+    return format_help(arg1, arg2)
+  end, {
+    usage = "help [group] [command]",
+    summary = "Show help for a command group or command",
+  })
 end
 
 -- Initialize built-in commands

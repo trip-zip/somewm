@@ -8,6 +8,7 @@
 
 #define _GNU_SOURCE
 
+#include "client_commands.h"
 #include "test_orchestrator.h"
 
 #include <dirent.h>
@@ -1046,16 +1047,7 @@ test_stop_cmd(int argc, char *argv[])
 void
 test_orchestrator_print_usage(const char *progname)
 {
-	fprintf(stderr, "TEST MODE (inspired by AWMTT - https://github.com/serialoverflow/awmtt):\n");
-	fprintf(stderr, "  %s test start  [--config FILE] [--name NAME] [--host wayland|x11]\n", progname);
-	fprintf(stderr, "                       [--keybinds auto|inhibit|remap|none] [--no-marker] [--force]\n");
-	fprintf(stderr, "  %s test stop   [--name NAME]\n", progname);
-	fprintf(stderr, "  %s test list   [--json]\n", progname);
-	fprintf(stderr, "  %s test run    [--name NAME] -- <command> [args...]\n", progname);
-	fprintf(stderr, "  %s test eval   [--name NAME] <lua-code>\n", progname);
-	fprintf(stderr, "  %s test reload [--name NAME]\n", progname);
-	fprintf(stderr, "  %s test logs   [--name NAME] [-f]\n\n", progname);
-	fprintf(stderr, "  Default --name is 'test'. State lives at $XDG_RUNTIME_DIR/somewm-test/<name>/.\n");
+	client_print_group_help(stderr, progname, client_find_group("test"));
 }
 
 int
@@ -1068,6 +1060,11 @@ test_orchestrator_run(int argc, char *argv[], int json_mode)
 	const char *verb = argv[0];
 	int rest_argc = argc - 1;
 	char **rest = argv + 1;
+	if (!strcmp(verb, "--help") || !strcmp(verb, "-h")) {
+		client_print_group_help(stdout, "somewm-client",
+		                        client_find_group("test"));
+		return 0;
+	}
 	if (!strcmp(verb, "start"))  return test_start(rest_argc, rest);
 	if (!strcmp(verb, "stop"))   return test_stop_cmd(rest_argc, rest);
 	if (!strcmp(verb, "list"))   return test_list(json_mode);
@@ -1075,10 +1072,6 @@ test_orchestrator_run(int argc, char *argv[], int json_mode)
 	if (!strcmp(verb, "eval"))   return test_eval(rest_argc, rest);
 	if (!strcmp(verb, "reload")) return test_reload(rest_argc, rest);
 	if (!strcmp(verb, "logs"))   return test_logs(rest_argc, rest);
-	if (!strcmp(verb, "--help") || !strcmp(verb, "-h")) {
-		test_orchestrator_print_usage("somewm-client");
-		return 0;
-	}
 	fprintf(stderr, "Error: unknown `test` verb: %s\n", verb);
 	test_orchestrator_print_usage("somewm-client");
 	return 1;
