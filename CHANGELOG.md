@@ -29,6 +29,14 @@ All notable changes to somewm will be documented in this file.
   session ended without stopping somewm. Before, each login failed with
   "A somewm session is already running." until the user manager
   stopped.
+- A declarative widget with both a shorthand and a single-side property,
+  such as `{ margins = 10, top = 30 }`, always applies the single side
+  last. Before, the result changed from run to run.
+- `awful.widget.button` accepts every image type that
+  `wibox.widget.imagebox` supports.
+- `awful.util.geticonpath` checks the sized icon directory before the
+  directory root.
+- The menubar finds icons in `256x256` directories.
 
 ## [1.4.7] - 2026-10-28
 
