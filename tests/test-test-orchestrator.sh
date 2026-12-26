@@ -125,6 +125,17 @@ else
 fi
 check "pid changed after --force" "$pid_changed" "yes"
 
+# === Test 5b: test stop --help does not stop running instance ===
+echo "Test 5b: test stop --help is safe"
+set +e
+HELP_OUT=$("$SOMEWM_CLIENT" test stop --help 2>&1)
+HELP_RC=$?
+set -e
+check "test stop --help exits 0" "$HELP_RC" "0"
+check_match "test stop --help prints usage" "$HELP_OUT" "test stop"
+[ -d "$STATE_DIR" ] && still_up=yes || still_up=no
+check "unit1 still exists after test stop --help" "$still_up" "yes"
+
 # === Test 6: stop removes the state dir ===
 echo "Test 6: stop cleans up"
 "$SOMEWM_CLIENT" test stop --name unit1 >/dev/null
