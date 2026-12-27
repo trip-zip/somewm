@@ -223,6 +223,7 @@ const char *some_xkb_get_group_names(void);
 void some_rebuild_keyboard_keymap(void);
 void some_apply_keyboard_repeat_info(void);
 void some_set_numlock(int enabled);
+void input_cancel_key_repeat(void);
 
 /*
  * Input Device Configuration API
