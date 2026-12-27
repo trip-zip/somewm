@@ -1,3 +1,4 @@
+test-animation-x11-close-exit.lua
 test-carousel-output-clip.lua
 test-clay-desktop-client-bands.lua
 test-client-border-content.lua
