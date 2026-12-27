@@ -425,6 +425,9 @@ awesome_restart(void)
     warn("restart failed: execvp(%s) failed: %s", somewm_argv[0], strerror(errno));
 }
 
+/** Pending GLib idle source ID for awesome.restart(), or 0 if none. */
+static guint hot_reload_idle_id = 0;
+
 /** GLib idle callback for deferred hot-reload.
  * We can't tear down the Lua state while inside a Lua pcall,
  * so we defer to the next idle iteration of the event loop.
@@ -433,6 +436,7 @@ static gboolean
 hot_reload_idle_callback(gpointer data)
 {
     (void)data;
+    hot_reload_idle_id = 0;
     /* A second awesome.restart() queues a second idle. The reload turns the
      * main loop over itself now, so that idle can fire from inside the first
      * reload, and a reload inside a reload tears down a state that is already
@@ -535,8 +539,10 @@ static int
 luaA_restart(lua_State *L)
 {
     (void)L;
+    if (globalconf.hot_reload_in_progress || hot_reload_idle_id != 0)
+        return 0;
     /* Defer to next event loop iteration */
-    g_idle_add(hot_reload_idle_callback, NULL);
+    hot_reload_idle_id = g_idle_add(hot_reload_idle_callback, NULL);
     return 0;
 }
 
@@ -4963,6 +4969,16 @@ luaA_state_teardown_c(const char *label, bool exit_emitted)
 	 * and the sweep would leave its pending latch set forever. */
 	xkb_reset_pending();
 
+	/* Drop any pending restart idle queued before a config-timeout abort. */
+	if (hot_reload_idle_id != 0) {
+		g_source_remove(hot_reload_idle_id);
+		hot_reload_idle_id = 0;
+	}
+
+	/* Disarm compositor key repeat on the Wayland loop so a held binding
+	 * from the old state cannot keep firing into the rebuilt state. */
+	input_cancel_key_repeat();
+
 	/* Remove stale GLib sources and bump Lgi closure generation. */
 	luaA_cleanup_stale_glib_sources(label, exit_emitted);
 }
@@ -5834,6 +5850,10 @@ luaA_hot_reload(void)
 	/* Set before anything else runs the main loop, so a restart queued
 	 * while this one is under way is dropped rather than nested. */
 	globalconf.hot_reload_in_progress = true;
+
+	/* Disarm any repeating binding (e.g. a held reload shortcut) before
+	 * the "exit" drain loop turns the Wayland event loop. */
+	input_cancel_key_repeat();
 
 	/* Freeze GC immediately. Lgi closures store a lua_State* (coroutine)
 	 * in their FfiClosureBlock. If GC collects a coroutine, Lgi's

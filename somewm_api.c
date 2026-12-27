@@ -1898,6 +1898,9 @@ some_rebuild_keyboard_keymap(void)
 	keymap = xkb_keymap_new_from_names(context, &rules,
 	                                   XKB_KEYMAP_COMPILE_NO_FLAGS);
 	if (keymap) {
+		/* Disarm active key repeat before swapping the keymap so
+		 * KeyboardGroup.keysyms cannot dangle into the unreffed map. */
+		input_cancel_key_repeat();
 		wlr_keyboard_set_keymap(&kb_group->wlr_group->keyboard, keymap);
 
 		/* Sync keymap to member keyboards. Without this, members keep
