@@ -132,6 +132,7 @@ typedef struct {
 	struct wl_listener modifiers;
 	struct wl_listener key;
 	struct wl_listener destroy;
+	struct wl_list link;
 } KeyboardGroup;
 
 /* Forward declaration for Lua layer_surface object */

@@ -128,6 +128,9 @@ release it on `"exit"` reddens whichever reload test runs next.
   registry refs from the old state.
 - `keygrabber-after-restart`: reloading during an active grab does not leave
   the keygrabber permanently stuck "already running".
+- `key-repeat-after-restart`: holding a reload keybinding past
+  `keyboard_repeat_delay` triggers one hot-reload instead of chaining through
+  the Wayland repeat timer, and normal key repeat works after the reload.
 - `globalconf-pointers-after-restart`: stale pointers held in globalconf are
   reset. Two members of the cluster have a cheap probe: `awesome.locked`
   reports the lock flag, and `root._keys` is the C entry point that
