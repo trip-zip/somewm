@@ -5,10 +5,12 @@
  * events arrive through a real wlr_keyboard, so they traverse keypress() and
  * keybinding(): keygrabbers, shortcut inhibitors and the Lua key bindings.
  *
- * Usage: test-virtual-keyboard-client <Mod4|Mod1|Control|Shift> <keysym>
+ * Usage: test-virtual-keyboard-client [--hold-ms <ms>] <mods> <keysym>
  *
- * Sends the default xkbcommon keymap, then modifier down, modifiers, key down,
- * key up, modifier up and cleared modifiers. Exits after a roundtrip.
+ * <mods> is one or more of Mod4, Mod1, Control, Shift joined by '+'.
+ * Sends the default xkbcommon keymap, then modifier(s) down, modifiers, key
+ * down, optional hold (--hold-ms), key up, modifier(s) up and cleared
+ * modifiers. Exits after a roundtrip.
  */
 
 #define _GNU_SOURCE
@@ -84,14 +86,42 @@ int main(int argc, char *argv[]) {
         { "Mod4", "Super_L" }, { "Mod1", "Alt_L" },
         { "Control", "Control_L" }, { "Shift", "Shift_L" },
     };
-    const char *modifier_sym = NULL;
-    if (argc == 3) {
-        for (size_t i = 0; i < sizeof(modifier_syms) / sizeof(*modifier_syms); i++)
-            if (strcmp(argv[1], modifier_syms[i][0]) == 0)
-                modifier_sym = modifier_syms[i][1];
+    int hold_ms = 0;
+    int argi = 1;
+    if (argi + 2 <= argc && strcmp(argv[argi], "--hold-ms") == 0) {
+        hold_ms = atoi(argv[argi + 1]);
+        argi += 2;
     }
-    if (!modifier_sym) {
-        fprintf(stderr, "Usage: %s <Mod4|Mod1|Control|Shift> <keysym>\n", argv[0]);
+    if (argc - argi != 2) {
+        fprintf(stderr, "Usage: %s [--hold-ms <ms>] <mods> <keysym>\n", argv[0]);
+        return 1;
+    }
+
+    const char *mods_arg = argv[argi];
+    const char *keysym_arg = argv[argi + 1];
+    const char *const *mods[4];
+    size_t nmods = 0;
+
+    for (const char *p = mods_arg; *p; ) {
+        const char *sep = strchr(p, '+');
+        size_t len = sep ? (size_t)(sep - p) : strlen(p);
+        const char *const *match = NULL;
+        for (size_t i = 0; i < sizeof(modifier_syms) / sizeof(*modifier_syms); i++) {
+            if (strlen(modifier_syms[i][0]) == len
+                    && strncmp(p, modifier_syms[i][0], len) == 0) {
+                match = modifier_syms[i];
+                break;
+            }
+        }
+        if (!match || nmods >= sizeof(mods) / sizeof(*mods)) {
+            fprintf(stderr, "Unknown or too many modifiers in '%s'\n", mods_arg);
+            return 1;
+        }
+        mods[nmods++] = match;
+        p = sep ? sep + 1 : p + len;
+    }
+    if (nmods == 0) {
+        fprintf(stderr, "Usage: %s [--hold-ms <ms>] <mods> <keysym>\n", argv[0]);
         return 1;
     }
 
@@ -103,11 +133,20 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "Failed to compile the default keymap\n");
         return 1;
     }
-    int mod_code = evdev_code(keymap, modifier_sym);
-    int key_code = evdev_code(keymap, argv[2]);
-    xkb_mod_index_t mod_index = xkb_keymap_mod_get_index(keymap, argv[1]);
-    if (mod_code < 0 || key_code < 0 || mod_index == XKB_MOD_INVALID) {
-        fprintf(stderr, "No key for %s+%s in the default keymap\n", argv[1], argv[2]);
+    int mod_codes[4];
+    uint32_t depressed_mods = 0;
+    for (size_t i = 0; i < nmods; i++) {
+        mod_codes[i] = evdev_code(keymap, mods[i][1]);
+        xkb_mod_index_t idx = xkb_keymap_mod_get_index(keymap, mods[i][0]);
+        if (mod_codes[i] < 0 || idx == XKB_MOD_INVALID) {
+            fprintf(stderr, "No key for modifier %s in the default keymap\n", mods[i][0]);
+            return 1;
+        }
+        depressed_mods |= 1u << idx;
+    }
+    int key_code = evdev_code(keymap, keysym_arg);
+    if (key_code < 0) {
+        fprintf(stderr, "No key for %s+%s in the default keymap\n", mods_arg, keysym_arg);
         return 1;
     }
 
@@ -140,11 +179,20 @@ int main(int argc, char *argv[]) {
     zwp_virtual_keyboard_v1_keymap(kb, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, size);
     close(fd);
 
-    send_key(kb, mod_code, WL_KEYBOARD_KEY_STATE_PRESSED);
-    zwp_virtual_keyboard_v1_modifiers(kb, 1u << mod_index, 0, 0, 0);
+    for (size_t i = 0; i < nmods; i++)
+        send_key(kb, mod_codes[i], WL_KEYBOARD_KEY_STATE_PRESSED);
+    zwp_virtual_keyboard_v1_modifiers(kb, depressed_mods, 0, 0, 0);
     send_key(kb, key_code, WL_KEYBOARD_KEY_STATE_PRESSED);
+    if (hold_ms > 0) {
+        if (wl_display_roundtrip(display) < 0) {
+            fprintf(stderr, "Compositor rejected the virtual keyboard press\n");
+            return 1;
+        }
+        usleep((useconds_t)hold_ms * 1000);
+    }
     send_key(kb, key_code, WL_KEYBOARD_KEY_STATE_RELEASED);
-    send_key(kb, mod_code, WL_KEYBOARD_KEY_STATE_RELEASED);
+    for (size_t i = nmods; i > 0; i--)
+        send_key(kb, mod_codes[i - 1], WL_KEYBOARD_KEY_STATE_RELEASED);
     zwp_virtual_keyboard_v1_modifiers(kb, 0, 0, 0, 0);
 
     int failed = wl_display_roundtrip(display) < 0;

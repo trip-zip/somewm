@@ -79,6 +79,10 @@ static unsigned int cursor_mode;
 static bool gesture_swipe_consumed = false;
 static bool gesture_pinch_consumed = false;
 static bool gesture_hold_consumed = false;
+static struct wl_list keyboard_groups = {
+	.prev = &keyboard_groups,
+	.next = &keyboard_groups,
+};
 
 /* Forward declarations */
 static void tabletnotifyaxis(struct wl_listener *listener, void *data);
@@ -1383,9 +1387,9 @@ keyrepeat(void *data)
 	if (!group->nsyms || group->wlr_group->keyboard.repeat_info.rate <= 0)
 		return 0;
 
-	/* Block key repeat during lock to prevent compositor keybindings
-	 * from firing behind the lockscreen */
-	if (session_is_locked()) {
+	/* Block key repeat during lock or hot-reload so compositor keybindings
+	 * do not fire behind the lockscreen or re-trigger across a state rebuild. */
+	if (session_is_locked() || globalconf.hot_reload_in_progress) {
 		group->nsyms = 0;
 		return 0;
 	}
@@ -1410,6 +1414,20 @@ keyrepeat(void *data)
 		keybinding(group->mods, group->keycode, group->keysyms[i], group->base_sym, true);
 
 	return 0;
+}
+
+/* Disarm key repeat on every live keyboard group (physical and virtual).
+ * Called before a Lua state rebuild or keymap swap because key_repeat_source
+ * outlives hot-reload and group->keysyms borrows into the current xkb_keymap. */
+void
+input_cancel_key_repeat(void)
+{
+	KeyboardGroup *group;
+
+	wl_list_for_each(group, &keyboard_groups, link) {
+		group->nsyms = 0;
+		wl_event_source_timer_update(group->key_repeat_source, 0);
+	}
 }
 
 /* keyboard-shortcuts-inhibit-v1: lets a client (lan-mouse capture surface,
@@ -1567,6 +1585,7 @@ createkeyboardgroup(void)
 	LISTEN(&group->wlr_group->keyboard.events.modifiers, &group->modifiers, keypressmod);
 
 	group->key_repeat_source = wl_event_loop_add_timer(event_loop, keyrepeat, group);
+	wl_list_insert(&keyboard_groups, &group->link);
 
 	/* A seat can only have one keyboard, but this is a limitation of the
 	 * Wayland protocol - not wlroots. We assign all connected keyboards to the
@@ -1581,6 +1600,7 @@ void
 destroykeyboardgroup(struct wl_listener *listener, void *data)
 {
 	KeyboardGroup *group = wl_container_of(listener, group, destroy);
+	wl_list_remove(&group->link);
 	wl_event_source_remove(group->key_repeat_source);
 	wl_list_remove(&group->key.link);
 	wl_list_remove(&group->modifiers.link);
