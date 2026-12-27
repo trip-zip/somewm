@@ -125,6 +125,47 @@ else
 fi
 check "pid changed after --force" "$pid_changed" "yes"
 
+# === Test 5b: --help/-h guards do not execute commands ===
+echo "Test 5b: --help/-h guards are safe"
+set +e
+HELP_OUT=$("$SOMEWM_CLIENT" test stop --help 2>&1)
+HELP_RC=$?
+set -e
+check "test stop --help exits 0" "$HELP_RC" "0"
+check_match "test stop --help prints usage" "$HELP_OUT" "test stop"
+[ -d "$STATE_DIR" ] && still_up=yes || still_up=no
+check "unit1 still exists after test stop --help" "$still_up" "yes"
+
+for cmd_args in \
+    "quit --help" \
+    "restart --help" \
+    "reload --help" \
+    "lock --help" \
+    "layout next --help" \
+    "tag --help" \
+    "--json quit --help" \
+    "--subscribe --help" \
+    "exec --help"
+do
+    set +e
+    # shellcheck disable=SC2086
+    GUARD_OUT=$(SOMEWM_SOCKET="$STATE_DIR/ipc.sock" "$SOMEWM_CLIENT" $cmd_args 2>&1)
+    GUARD_RC=$?
+    set -e
+    check "$cmd_args exits 0" "$GUARD_RC" "0"
+    check_match "$cmd_args prints usage" "$GUARD_OUT" "Usage:"
+done
+
+PING_OUT=$(SOMEWM_SOCKET="$STATE_DIR/ipc.sock" "$SOMEWM_CLIENT" ping 2>&1)
+check_match "unit1 still responds after --help commands" "$PING_OUT" "PONG"
+
+set +e
+EXEC_OUT=$(SOMEWM_SOCKET="$STATE_DIR/ipc.sock" "$SOMEWM_CLIENT" exec true --help 2>&1)
+EXEC_RC=$?
+set -e
+check "exec true --help exits 0" "$EXEC_RC" "0"
+check_match "exec true --help forwards --help" "$EXEC_OUT" "Spawned: true --help"
+
 # === Test 6: stop removes the state dir ===
 echo "Test 6: stop cleans up"
 "$SOMEWM_CLIENT" test stop --name unit1 >/dev/null
