@@ -1080,6 +1080,18 @@ test_orchestrator_run(int argc, char *argv[], int json_mode)
 	const char *verb = argv[0];
 	int rest_argc = argc - 1;
 	char **rest = argv + 1;
+	if (!strcmp(verb, "--help") || !strcmp(verb, "-h")) {
+		test_orchestrator_print_usage("somewm-client");
+		return 0;
+	}
+	for (int i = 0; i < rest_argc; i++) {
+		if (!strcmp(rest[i], "--"))
+			break;
+		if (!strcmp(rest[i], "--help") || !strcmp(rest[i], "-h")) {
+			test_orchestrator_print_usage("somewm-client");
+			return 0;
+		}
+	}
 	if (!strcmp(verb, "start"))  return test_start(rest_argc, rest);
 	if (!strcmp(verb, "stop"))   return test_stop_cmd(rest_argc, rest);
 	if (!strcmp(verb, "list"))   return test_list(json_mode);
@@ -1087,10 +1099,6 @@ test_orchestrator_run(int argc, char *argv[], int json_mode)
 	if (!strcmp(verb, "eval"))   return test_eval(rest_argc, rest);
 	if (!strcmp(verb, "reload")) return test_reload(rest_argc, rest);
 	if (!strcmp(verb, "logs"))   return test_logs(rest_argc, rest);
-	if (!strcmp(verb, "--help") || !strcmp(verb, "-h")) {
-		test_orchestrator_print_usage("somewm-client");
-		return 0;
-	}
 	fprintf(stderr, "Error: unknown `test` verb: %s\n", verb);
 	test_orchestrator_print_usage("somewm-client");
 	return 1;

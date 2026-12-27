@@ -631,6 +631,32 @@ print_completions(const char *shell)
 	}
 }
 
+static int
+is_help_flag(const char *arg)
+{
+	return strcmp(arg, "--help") == 0 || strcmp(arg, "-h") == 0;
+}
+
+static int
+args_contain_help(int argc, char *argv[], int start)
+{
+	for (int i = start; i < argc; i++) {
+		if (strcmp(argv[i], "--") == 0)
+			break;
+		if (is_help_flag(argv[i]))
+			return 1;
+	}
+	return 0;
+}
+
+static int
+is_payload_command(const char *cmd)
+{
+	return strcmp(cmd, "exec") == 0
+	    || strcmp(cmd, "eval") == 0
+	    || strcmp(cmd, "notify") == 0;
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -657,6 +683,10 @@ main(int argc, char *argv[])
 			fprintf(stderr, "Error: --completions requires a shell name (bash, zsh, fish)\n");
 			return 1;
 		}
+		if (is_help_flag(argv[2])) {
+			print_usage(argv[0]);
+			return 0;
+		}
 		print_completions(argv[2]);
 		return 0;
 	}
@@ -670,11 +700,19 @@ main(int argc, char *argv[])
 			print_usage(argv[0]);
 			return 1;
 		}
+		if (is_help_flag(argv[start_arg])) {
+			print_usage(argv[0]);
+			return 0;
+		}
 	}
 
 	/* Handle --subscribe mode */
 	if (strcmp(argv[start_arg], "--subscribe") == 0 ||
 	    (start_arg < argc && strcmp(argv[start_arg], "subscribe") == 0)) {
+		if (args_contain_help(argc, argv, start_arg + 1)) {
+			print_usage(argv[0]);
+			return 0;
+		}
 		sock = connect_to_socket();
 		if (sock < 0)
 			return 2;
@@ -716,6 +754,20 @@ main(int argc, char *argv[])
 		return test_orchestrator_run(argc - start_arg - 1,
 		                              argv + start_arg + 1,
 		                              json_mode);
+	}
+
+	/* Guard against passing --help/-h through to handlers that ignore
+	 * extra arguments. Payload-taking commands only treat an immediate
+	 * --help/-h as help so flags after the command name still pass through. */
+	const char *cmd = argv[start_arg];
+	if (is_payload_command(cmd)) {
+		if (start_arg + 1 < argc && is_help_flag(argv[start_arg + 1])) {
+			print_usage(argv[0]);
+			return 0;
+		}
+	} else if (args_contain_help(argc, argv, start_arg + 1)) {
+		print_usage(argv[0]);
+		return 0;
 	}
 
 	/* Connect to compositor */
