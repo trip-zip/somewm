@@ -1344,6 +1344,14 @@ cleanupmon(struct wl_listener *listener, void *data)
 	wlr_log(WLR_ERROR, "[HOTPLUG] cleanupmon: %s remaining_mons=%d",
 		m->wlr_output->name, wl_list_length(&mons) - 1);
 
+	/* Block updatemons() until this monitor is out of mons and the layout.
+	 * A Lua handler below can call it (an o.scale write does), and once the
+	 * screen is removed it creates a new screen for the dying monitor.
+	 * Via layout::change from wlr_output_layout_remove it can also add commit
+	 * listeners (presentation_time, gamma) to the output being destroyed,
+	 * which fails an assertion in wlr_output_finish(). */
+	in_updatemons = 1;
+
 	/* Find and remove screen BEFORE destroying monitor data (AwesomeWM pattern)
 	 * This emits instance-level "removed" signal and relocates clients.
 	 * Also emit viewports and primary_changed signals as needed. */
@@ -1395,12 +1403,6 @@ cleanupmon(struct wl_listener *listener, void *data)
 	if (m->lock_surface)
 		destroylocksurface(&m->destroy_lock_surface, NULL);
 	m->wlr_output->data = NULL;
-	/* Block updatemons() during output cleanup. wlr_output_layout_remove
-	 * emits layout::change which triggers updatemons(). If updatemons runs,
-	 * it does arrange/focus work that can indirectly add commit listeners
-	 * (e.g. presentation_time, gamma) to the output being destroyed, causing
-	 * wlr_output_finish() assertion failure. */
-	in_updatemons = 1;
 	wlr_scene_output_destroy(m->scene_output);
 	wlr_output_layout_remove(output_layout, m->wlr_output);
 	in_updatemons = 0;
@@ -9130,6 +9132,23 @@ some_test_add_output(unsigned int width, unsigned int height)
 		return NULL;
 
 	return output->name;
+}
+
+int
+some_test_remove_output(const char *name)
+{
+	Monitor *m;
+
+	wl_list_for_each(m, &mons, link) {
+		if (strcmp(m->wlr_output->name, name) != 0)
+			continue;
+		/* Headless outputs only: never destroy a real connector. */
+		if (!wlr_output_is_headless(m->wlr_output))
+			return 0;
+		wlr_output_destroy(m->wlr_output);
+		return 1;
+	}
+	return 0;
 }
 
 /** Find liblgi_closure_guard.so by searching multiple paths.
