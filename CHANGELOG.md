@@ -6,6 +6,9 @@ All notable changes to somewm will be documented in this file.
 
 ### Fixed
 
+- somewm no longer claims `org.freedesktop.Notifications` when `rc.lua`
+  does not load `naughty`. Before, `awful.ipc` eagerly required `naughty`
+  on startup, blocking external daemons such as `mako` and `dunst`.
 - somewm no longer crashes on exit when XWayland failed to start.
 - `beautiful.gtk.get_theme_variables()` returns the colors of the active GTK
   theme, so the stock gtk theme matches it. It returned Adwaita colors for
