@@ -44,6 +44,7 @@ All notable changes to somewm will be documented in this file.
 
 ### Fixed
 
+- XDG autostart apps launched by the systemd user session now wait until `WAYLAND_DISPLAY` and `DISPLAY` are exported, instead of failing at login with "cannot open display".
 - somewm no longer claims `org.freedesktop.Notifications` when `rc.lua` does not load `naughty`. Before, `awful.ipc` eagerly required `naughty` on startup, blocking external daemons such as `mako` and `dunst`. `naughty.dbus` also uses `DO_NOT_QUEUE` so it yields to an already-running daemon instead of taking over when that daemon restarts.
 - Calling `client:unmanage()` on a Wayland window no longer crashes the compositor.
 - somewm no longer crashes on exit when XWayland failed to start.
