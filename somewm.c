@@ -99,6 +99,7 @@
 #include "declare.h"
 #include "focus.h"
 #include "loop.h"
+#include "sd_notify.h"
 #include "version.h"
 
 /* macros */
@@ -114,6 +115,8 @@ static void setup(void);
 
 /* variables */
 static pid_t child_pid = -1;
+static pid_t env_export_pid = -1;
+static char notify_socket_path[SD_NOTIFY_PATH_MAX];
 uint32_t next_client_id = 1;
 
 int locked;
@@ -466,6 +469,10 @@ reap_children(gint fd, GIOCondition condition, gpointer data)
 
 	/* Reap all exited children */
 	while ((child = waitpid(-1, &status, WNOHANG)) > 0) {
+		if (child == env_export_pid) {
+			env_export_pid = -1;
+			continue;
+		}
 		spawn_child_exited(child, status);
 	}
 
@@ -505,13 +512,16 @@ printstatus(void)
 	/* Status output removed - use Lua signals (client.connect_signal) instead */
 }
 
+#define SESSION_ENV_EXPORT_TIMEOUT_MS 5000
+
 /* Hand WAYLAND_DISPLAY, DISPLAY and XDG_CURRENT_DESKTOP to the systemd user
  * manager and the D-Bus activation environment, so the services they start
  * (xdg-desktop-portal and its wlr backend above all) can find this session.
  * Without it the portal has no display to capture and somewm.portal's UseIn
  * never matches. Only a session on real hardware owns those variables; a
- * nested or headless instance would overwrite the host's. */
-static void
+ * nested or headless instance would overwrite the host's.
+ * Returns the child PID, or -1 if no export was spawned. */
+static pid_t
 export_session_environment(void)
 {
 	static const char *const names[] = {
@@ -521,7 +531,7 @@ export_session_environment(void)
 	int argc = 0;
 
 	if (!session)
-		return;
+		return -1;
 
 	argv[argc++] = "dbus-update-activation-environment";
 	argv[argc++] = "--systemd";
@@ -531,10 +541,53 @@ export_session_environment(void)
 	argv[argc] = NULL;
 
 	pid_t pid = fork();
+	if (pid < 0) {
+		fprintf(stderr, "somewm: failed to fork environment export: %s\n",
+		        strerror(errno));
+		return -1;
+	}
 	if (pid != 0)
-		return;
+		return pid;
 	execvp(argv[0], (char *const *)argv);
 	_exit(127);
+}
+
+/* Wait (bounded) for the early environment export child so systemd units
+ * ordered After=somewm.service see WAYLAND_DISPLAY and DISPLAY once READY=1
+ * is sent. Never blocks indefinitely if D-Bus is missing or hung. */
+static void
+wait_for_session_environment(void)
+{
+	if (env_export_pid <= 0)
+		return;
+
+	int ret = sd_notify_wait_child(env_export_pid, sigchld_pipe[0],
+	                               sigchld_pipe[1],
+	                               SESSION_ENV_EXPORT_TIMEOUT_MS);
+	if (ret == 0) {
+		fprintf(stderr,
+		        "somewm: timed out waiting for session environment export\n");
+	} else if (ret < 0) {
+		fprintf(stderr,
+		        "somewm: failed waiting for session environment export: %s\n",
+		        strerror(errno));
+	}
+	env_export_pid = -1;
+}
+
+/* Notify systemd readiness unconditionally whenever NOTIFY_SOCKET was set,
+ * so Type=notify never times out regardless of session/backend type. */
+static void
+notify_systemd_ready(void)
+{
+	if (!notify_socket_path[0])
+		return;
+
+	if (!sd_notify_send(notify_socket_path, "READY=1")) {
+		fprintf(stderr, "somewm: failed to notify readiness on %s: %s\n",
+		        notify_socket_path, strerror(errno));
+	}
+	notify_socket_path[0] = '\0';
 }
 
 void
@@ -549,7 +602,7 @@ run(char *startup_cmd)
 		die("startup: display_add_socket_auto");
 	setenv("WAYLAND_DISPLAY", socket, 1);
 	setenv("XDG_CURRENT_DESKTOP", "somewm", 0);
-	export_session_environment();
+	env_export_pid = export_session_environment();
 
 	/* Emit screen::scanning signal before backend starts creating monitors */
 	if (globalconf_L) {
@@ -699,6 +752,9 @@ run(char *startup_cmd)
 		lua_settop(globalconf_L, 0);
 	}
 
+	wait_for_session_environment();
+	notify_systemd_ready();
+
 	g_main_loop_run(globalconf.loop);
 
 	/* Cleanup */
@@ -738,13 +794,15 @@ setup(void)
 	struct sigaction sa = {.sa_flags = SA_RESTART, .sa_handler = handlesig};
 	sigemptyset(&sa.sa_mask);
 
+	/* Capture and unset NOTIFY_SOCKET after ensure_lgi_guard()'s possible
+	 * re-exec and before spawning XWayland, env export, rc.lua, or startup_cmd. */
+	sd_notify_capture_env(notify_socket_path, sizeof(notify_socket_path));
+
 	/* Setup pipe for SIGCHLD processing (AwesomeWM pattern).
 	 * The signal handler writes to the pipe, and a GLib IO watch
 	 * reads from it and calls reap_children(). */
-	if (pipe(sigchld_pipe) < 0)
+	if (pipe2(sigchld_pipe, O_NONBLOCK | O_CLOEXEC) < 0)
 		die("failed to create SIGCHLD pipe");
-	/* Make read end non-blocking */
-	fcntl(sigchld_pipe[0], F_SETFL, O_NONBLOCK);
 
 	/* Setup GLib watch for SIGCHLD pipe */
 	g_unix_fd_add(sigchld_pipe[0], G_IO_IN, reap_children, NULL);

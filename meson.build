@@ -477,6 +477,7 @@ somewm_sources = [
   'gesture.c',
   'selection.c',
   'pam_auth.c',
+  'sd_notify.c',
   'bench.c',
   'nested_inhibitor.c',
   # Common
@@ -646,6 +647,15 @@ test_clay_aspect = executable(
   install: false,
 )
 test('clay-aspect', test_clay_aspect, suite: 'unit')
+
+test_sd_notify = executable(
+  'test-sd-notify',
+  ['tests/test-sd-notify.c', 'sd_notify.c'],
+  include_directories: include_directories('.'),
+  override_options: ['b_ndebug=false'],
+  install: false,
+)
+test('sd-notify', test_sd_notify, suite: 'unit')
 
 # Only paint.c calls GL. monitor.c binds the EGL context.
 test('gl-callers', find_program('tests/check-gl-callers.sh'),

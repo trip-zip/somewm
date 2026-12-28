@@ -96,9 +96,11 @@ if hash dbus-update-activation-environment 2>/dev/null; then
 fi
 
 # Start somewm and block until it exits
-systemctl --user --wait start somewm.service
+rc=0
+systemctl --user --wait start somewm.service || rc=$?
 
 end_session
+exit "$rc"
 
 # The compositor owns its sockets and removes them on shutdown. Other
 # Wayland sessions may share XDG_RUNTIME_DIR, so do not remove their sockets.
