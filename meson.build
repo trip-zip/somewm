@@ -1,7 +1,7 @@
 project(
   'somewm',
   'c',
-  version: '1.4.7',
+  version: '1.4.8',
   license: 'GPL-3.0-or-later',
   default_options: [
     'c_std=gnu11',
