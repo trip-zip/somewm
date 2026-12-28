@@ -6,6 +6,7 @@ All notable changes to somewm will be documented in this file.
 
 ### Added
 
+- `naughty.dbus.enabled` (default `true`) controls whether `naughty` owns `org.freedesktop.Notifications`, and `naughty.dbus.owned` reports whether it currently holds the name. Setting `naughty.dbus.enabled = false` in `rc.lua` avoids touching the session bus; toggling it at runtime releases or re-acquires the name.
 - `.animation` takes `easing` (`"ease_out"`, `"ease_in"`, `"ease_in_out"`, `"linear"`, a cubic bezier `{x1, y1, x2, y2}` or a function) and `delay`. `stagger` delays each child of a layout, or each tiled client, a step more than the one before.
 - Clients, wiboxes, widgets and `ui.box` emit `animation::start` and `animation::end` around each change they animate, also when reduced motion makes the change instant.
 - Widgets animate `position`, `fg` and `opacity`, and take `enter` and `exit` effects.
@@ -43,6 +44,7 @@ All notable changes to somewm will be documented in this file.
 
 ### Fixed
 
+- somewm no longer claims `org.freedesktop.Notifications` when `rc.lua` does not load `naughty`. Before, `awful.ipc` eagerly required `naughty` on startup, blocking external daemons such as `mako` and `dunst`. `naughty.dbus` also uses `DO_NOT_QUEUE` so it yields to an already-running daemon instead of taking over when that daemon restarts.
 - Calling `client:unmanage()` on a Wayland window no longer crashes the compositor.
 - somewm no longer crashes on exit when XWayland failed to start.
 - A window that closes or leaves the viewed tag with an exit animation now shows its content and shadow until the animation ends, instead of drawing an empty frame.
