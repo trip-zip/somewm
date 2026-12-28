@@ -10,7 +10,7 @@ Before=xdg-desktop-autostart.target
 
 [Service]
 Slice=session.slice
-Type=simple
+Type=notify
 ExecStart=@bindir@/somewm
 Restart=no
 TimeoutStopSec=10

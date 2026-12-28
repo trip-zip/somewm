@@ -9,7 +9,7 @@
 
 -include .local.mk
 
-.PHONY: all install uninstall clean setup reconfigure check-qa test test-unit test-check test-signal test-exit-no-xwayland test-integration test-orchestrator test-restart test-one-restart test-asan test-one test-visual test-one-visual test-ci test-fast build-test build-bench bench-run bench-run-live bench-flamegraph bench-diff bench-heaptrack
+.PHONY: all install uninstall clean setup reconfigure check-qa test test-unit test-check test-signal test-systemd-notify test-exit-no-xwayland test-integration test-orchestrator test-restart test-one-restart test-asan test-one test-visual test-one-visual test-ci test-fast build-test build-bench bench-run bench-run-live bench-flamegraph bench-diff bench-heaptrack
 
 # Default build: optimized release, no sanitizers
 all:
@@ -49,15 +49,16 @@ reconfigure:
 # =============================================================================
 
 # Run all tests (fast, no ASAN)
-test: test-unit test-check test-signal test-exit-no-xwayland test-orchestrator test-restart test-integration
+test: test-unit test-check test-signal test-systemd-notify test-exit-no-xwayland test-orchestrator test-restart test-integration
 
 # Lint the Lua tree with luacheck (mirrors AwesomeWM's make check-qa)
 check-qa:
 	luacheck --quiet lua spec tests themes somewmrc.lua
 
-# Unit tests only (busted, no compositor needed)
-# Use - prefix to continue even if unit tests fail (some have known issues)
-test-unit:
+# Unit tests only (C unit tests and busted; no compositor needed)
+# Use - prefix on busted to continue even if unit tests fail (some have known issues)
+test-unit: build-test
+	@meson test -C build-test --suite unit --print-errorlogs --no-rebuild
 	-@./tests/run-unit.sh
 
 # Check mode tests (no compositor needed, tests somewm --check)
@@ -67,6 +68,10 @@ test-check: build-test
 # SIGTERM regression test (issue 613): a headless somewm must exit on SIGTERM
 test-signal: build-test
 	@./tests/test-signal-term.sh ./build-test/somewm
+
+# Systemd Type=notify readiness and NOTIFY_SOCKET unset test
+test-systemd-notify: build-test
+	@./tests/test-systemd-notify.sh ./build-test/somewm
 
 # somewm exits cleanly when XWayland could not start
 test-exit-no-xwayland: build-test
@@ -98,6 +103,7 @@ test-integration: build-test
 
 # Integration tests with ASAN (slower, catches memory bugs)
 test-asan: asan
+	@meson test -C build-asan --suite unit --print-errorlogs
 	@SOMEWM=./build-asan/somewm SOMEWM_CLIENT=./build-asan/somewm-client ./tests/run-integration.sh
 
 # CI mode: headless (for automated testing environments)

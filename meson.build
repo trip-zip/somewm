@@ -471,6 +471,7 @@ somewm_sources = [
   'animation.c',
   'selection.c',
   'pam_auth.c',
+  'sd_notify.c',
   'nested_inhibitor.c',
   # Common
   'common/luaclass.c',
@@ -561,6 +562,15 @@ somewm_client = executable(
   'test_orchestrator.c',
   install: true,
 )
+
+test_sd_notify = executable(
+  'test-sd-notify',
+  ['tests/test-sd-notify.c', 'sd_notify.c'],
+  include_directories: include_directories('.'),
+  override_options: ['b_ndebug=false'],
+  install: false,
+)
+test('sd-notify', test_sd_notify, suite: 'unit')
 
 # Test layer-shell client for deterministic integration tests
 test_layer_client = executable(
