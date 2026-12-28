@@ -38,13 +38,20 @@ local dbus = { config = {} }
 -- This is either nil or a Gio.DBusConnection for emitting signals
 local bus_connection
 
--- What has to be handed back on "exit" so a hot-reload does not leave the name
--- owned and the object exported by a Lua state that no longer exists. The
--- registering connection is kept separately because `on_name_lost` clears
--- `bus_connection`, which the signal emitters use as their guard.
+-- What has to be handed back on disable or "exit" so a hot-reload does not
+-- leave the name owned and the object exported by a Lua state that no longer
+-- exists. The registering connection is kept separately because `on_name_lost`
+-- clears `bus_connection`, which the signal emitters use as their guard.
 local owner_id
 local object_reg_id
 local object_conn
+local bus_proxy
+local bus_proxy_cancellable
+local pid_for_unique_name = {}
+local enabled = true
+local pending_startup = false
+local name_lost = false
+local daemon_gen = 0
 
 -- DBUS Notification constants
 -- https://specifications.freedesktop.org/notification-spec/notification-spec-latest.html#urgency-levels
@@ -459,28 +466,6 @@ local function on_bus_acquire(conn, _)
     end
 end
 
-local bus_proxy, pid_for_unique_name = nil, {}
-
--- The fetch is in flight for as long as the bus takes to answer, and a reload
--- landing in that window would otherwise leave the completion below to run
--- against a state that is gone. Cancelling on "exit" makes it complete inside
--- the drain the reload runs after "exit", while the state is still there.
-local bus_proxy_cancellable = Gio.Cancellable()
-
-Gio.DBusProxy.new_for_bus(
-    Gio.BusType.SESSION,
-    Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES,
-    nil,
-    "org.freedesktop.DBus",
-    "/org/freedesktop/DBus",
-    "org.freedesktop.DBus",
-    bus_proxy_cancellable,
-    function(proxy)
-        bus_proxy =  proxy
-    end,
-    nil
-)
-
 --- Get the clients associated with a notification.
 --
 -- Note that is based on the process PID. PIDs roll over, so don't use this
@@ -560,27 +545,9 @@ function dbus.get_clients(notif)
     return ret
 end
 
-local function on_name_acquired(conn, _)
-    bus_connection = conn
-end
+local function stop_daemon()
+    daemon_gen = daemon_gen + 1
 
-local function on_name_lost(_, _)
-    bus_connection = nil
-end
-
-owner_id = Gio.bus_own_name(Gio.BusType.SESSION, "org.freedesktop.Notifications",
-    Gio.BusNameOwnerFlags.NONE, GObject.Closure(on_bus_acquire),
-    GObject.Closure(on_name_acquired), GObject.Closure(on_name_lost))
-
---- Release every D-Bus resource this module owns.
--- Called on "exit", which a hot-reload emits before it rebuilds the Lua state.
--- Each release is wrapped because "exit" must not throw.
---
--- The connection itself is only dropped, never closed. Closing the shared
--- session bus is what poisons GLib's singleton cache for the rest of the
--- process, and dropping the last reference is what lets the cache hand out a
--- fresh one.
-function dbus._cleanup()
     if owner_id then
         pcall(Gio.bus_unown_name, owner_id)
     end
@@ -591,12 +558,102 @@ function dbus._cleanup()
         pcall(function() bus_proxy_cancellable:cancel() end)
     end
     owner_id, object_reg_id, object_conn = nil, nil, nil
-    bus_connection = nil
-    bus_proxy = nil
+    bus_connection, bus_proxy, bus_proxy_cancellable = nil, nil, nil
+    name_lost = false
     pid_for_unique_name = {}
 end
 
-capi.awesome.connect_signal("exit", dbus._cleanup)
+local function start_daemon()
+    if owner_id then
+        if not name_lost then return end
+        stop_daemon()
+    end
+
+    daemon_gen = daemon_gen + 1
+    local gen = daemon_gen
+    name_lost = false
+
+    -- The fetch is in flight for as long as the bus takes to answer, and a
+    -- reload or disable landing in that window would otherwise leave the
+    -- completion below to run against a state that is gone. Cancelling in
+    -- stop_daemon() makes it complete inside the drain the reload runs after
+    -- "exit", while the state is still there.
+    bus_proxy_cancellable = Gio.Cancellable()
+
+    Gio.DBusProxy.new_for_bus(
+        Gio.BusType.SESSION,
+        Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES,
+        nil,
+        "org.freedesktop.DBus",
+        "/org/freedesktop/DBus",
+        "org.freedesktop.DBus",
+        bus_proxy_cancellable,
+        function(proxy)
+            if gen == daemon_gen then
+                bus_proxy = proxy
+            end
+        end,
+        nil
+    )
+
+    -- DO_NOT_QUEUE yields to an existing notification daemon instead of
+    -- queuing behind it and taking over when that daemon restarts.
+    local flags = Gio.BusNameOwnerFlags.DO_NOT_QUEUE or Gio.BusNameOwnerFlags.NONE
+
+    owner_id = Gio.bus_own_name(
+        Gio.BusType.SESSION,
+        "org.freedesktop.Notifications",
+        flags,
+        GObject.Closure(function(conn, name)
+            if gen == daemon_gen then on_bus_acquire(conn, name) end
+        end),
+        GObject.Closure(function(conn, _)
+            if gen == daemon_gen then
+                bus_connection = conn
+                name_lost = false
+            end
+        end),
+        GObject.Closure(function(_, _)
+            if gen == daemon_gen then
+                bus_connection = nil
+                name_lost = true
+            end
+        end)
+    )
+end
+
+--- Release every D-Bus resource this module owns.
+-- Called on "exit", which a hot-reload emits before it rebuilds the Lua state.
+-- Each release is wrapped because "exit" must not throw.
+--
+-- The connection itself is only dropped, never closed. Closing the shared
+-- session bus is what poisons GLib's singleton cache for the rest of the
+-- process, and dropping the last reference is what lets the cache hand out a
+-- fresh one.
+function dbus._cleanup()
+    pending_startup = false
+    stop_daemon()
+end
+
+if capi.awesome and capi.awesome.connect_signal then
+    capi.awesome.connect_signal("exit", dbus._cleanup)
+end
+
+-- Defer bus ownership until rc.lua finishes so a config can set
+-- `naughty.dbus.enabled = false` after `require("naughty")` without ever
+-- touching org.freedesktop.Notifications on the session bus.
+if capi.awesome and capi.awesome.startup and capi.awesome.connect_signal then
+    pending_startup = true
+    capi.awesome.connect_signal("startup", function()
+        if not pending_startup then return end
+        pending_startup = false
+        if enabled then
+            start_daemon()
+        end
+    end)
+else
+    start_daemon()
+end
 
 -- For testing
 dbus._notif_methods = notif_methods
@@ -630,6 +687,44 @@ end)
 -- For the tests.
 dbus._capabilities = capabilities
 
-return dbus
+--- Whether naughty owns the `org.freedesktop.Notifications` D-Bus daemon.
+--
+-- Defaults to `true` when `naughty` is loaded. Acquisition is deferred until
+-- `rc.lua` finishes loading, so setting `naughty.dbus.enabled = false` in
+-- `rc.lua` after `require("naughty")` avoids claiming the bus name at all.
+-- Toggling it at runtime releases or re-acquires the bus name immediately.
+-- @property enabled
+-- @tparam[opt=true] boolean enabled
+
+--- Whether naughty currently holds `org.freedesktop.Notifications` on the
+-- session bus. Read-only.
+-- @property owned
+-- @tparam boolean owned
+-- @readonly
+
+return setmetatable(dbus, {
+    __index = function(_, key)
+        if key == "enabled" then
+            return enabled
+        elseif key == "owned" then
+            return bus_connection ~= nil
+        end
+    end,
+    __newindex = function(self, key, value)
+        if key == "enabled" then
+            assert(type(value) == "boolean", "naughty.dbus.enabled must be a boolean")
+            enabled = value
+            if not value then
+                stop_daemon()
+            elseif not pending_startup then
+                start_daemon()
+            end
+        elseif key == "owned" then
+            error("naughty.dbus.owned is read-only", 2)
+        else
+            rawset(self, key, value)
+        end
+    end,
+})
 
 -- vim: filetype=lua:expandtab:shiftwidth=4:tabstop=8:softtabstop=4:textwidth=80
