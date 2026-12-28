@@ -4,15 +4,55 @@ All notable changes to somewm will be documented in this file.
 
 ## [Unreleased]
 
+## [1.4.8] - 2026-12-28
+
+Patch release. 31 commits since 1.4.7: keyboard shortcut inhibition,
+layer-surface pointer constraints, monitor-unplug crash fix, systemd session
+readiness, hot-reload and LGI stability, and AwesomeWM library fixes. No API
+changes; existing rc.lua configs run unchanged.
+
+### Added
+
+- Keyboard shortcut inhibition (`zwp_keyboard_shortcuts_inhibit_manager_v1`).
+  While the focused surface holds an active inhibitor, compositor Lua
+  keybindings pass through to clients such as `lan-mouse`, VM viewers, remote
+  desktop apps, and nested compositors. `Ctrl-Alt-Backspace`, `Ctrl-Alt-F<n>`,
+  and active keygrabbers keep working.
+
 ### Fixed
 
 - XDG autostart apps launched by the systemd user session now wait until
   `WAYLAND_DISPLAY` and `DISPLAY` are exported, instead of failing at
   login with "cannot open display".
+- Setting `output.scale` from an `output` `removed` signal handler no longer
+  crashes or hangs somewm on monitor unplug and replug.
 - somewm no longer claims `org.freedesktop.Notifications` when `rc.lua`
   does not load `naughty`. Before, `awful.ipc` eagerly required `naughty`
   on startup, blocking external daemons such as `mako` and `dunst`.
+- Key repeat is canceled across hot reloads and keymap swaps, so a held key
+  binding from the old Lua state does not keep firing into the new state.
+- `somewm-client --help` and `-h` print usage instead of running commands or
+  connecting to the compositor.
 - somewm no longer crashes on exit when XWayland failed to start.
+- Pending async systray D-Bus calls are canceled on exit so in-flight replies
+  drain before the Lua state closes.
+- Withdrawn XWayland windows (such as apps minimized to the tray) survive hot
+  reloads and can be reopened afterward.
+- `liblgi_closure_guard.so` copies each wrapped closure's libffi call
+  interface so stale LGI callbacks from a closed Lua state are dropped safely
+  during hot reload.
+- Pointer constraints on layer surfaces are enforced and activated when a
+  layer surface receives keyboard focus, fixing `lan-mouse` edge capture.
+- Layer surfaces drop keyboard focus and exclusive focus when their keyboard
+  interactivity changes back to `none`.
+- Root mouse button and scroll bindings only fire over the desktop, not over
+  other layer surfaces or unfocused X11 popups.
+- Pointer button releases handled by a wibox or root binding are always
+  forwarded to the seat, preventing stuck buttons and broken drags.
+- `wibox.widget.systray` stacks icons vertically when `horizontal = false` is
+  set after creation.
+- `awful.spawn.easy_async` accumulates output in linear time instead of O(n^2)
+  string concatenation.
 - `beautiful.gtk.get_theme_variables()` returns the colors of the active GTK
   theme, so the stock gtk theme matches it. It returned Adwaita colors for
   every theme.
