@@ -79,6 +79,8 @@ static void pointer_locked(void *data, struct zwp_locked_pointer_v1 *lock) {
         wl_fixed_from_double(g_cursor_hint_x), wl_fixed_from_double(g_cursor_hint_y));
     wl_surface_commit(g_surface);
     zwp_locked_pointer_v1_destroy(lock);
+    g_lock = NULL;
+    g_constraint_mode = NULL;
     constraint_event("released");
 }
 

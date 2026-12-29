@@ -60,6 +60,7 @@ static bool g_drag_icon;
 static int g_input_w, g_input_h, g_input_x, g_input_y;
 static struct wl_data_device_manager *g_data_device_manager;
 static struct wl_data_device *g_data_device;
+static struct wl_data_source *g_data_source;
 static struct wl_surface *g_drag_surface;
 
 static const char *g_app_id = "pointer_logger";
@@ -180,6 +181,26 @@ static const struct wl_data_device_listener data_device_listener = {
     .selection = drag_selection,
 };
 
+static void data_source_target(void *data, struct wl_data_source *src, const char *mime_type) {
+    (void)data; (void)src; (void)mime_type;
+}
+
+static void data_source_send(void *data, struct wl_data_source *src,
+        const char *mime_type, int32_t fd) {
+    (void)data; (void)src; (void)mime_type;
+    close(fd);
+}
+
+static void data_source_cancelled(void *data, struct wl_data_source *src) {
+    (void)data; (void)src;
+}
+
+static const struct wl_data_source_listener data_source_listener = {
+    .target = data_source_target,
+    .send = data_source_send,
+    .cancelled = data_source_cancelled,
+};
+
 static void pointer_motion(void *data, struct wl_pointer *ptr, uint32_t time,
         wl_fixed_t sx, wl_fixed_t sy) {
     (void)data; (void)ptr; (void)time;
@@ -194,7 +215,10 @@ static void pointer_button(void *data, struct wl_pointer *ptr, uint32_t serial,
         g_drag_surface = wl_compositor_create_surface(g_compositor);
         g_data_device = wl_data_device_manager_get_data_device(g_data_device_manager, g_seat);
         wl_data_device_add_listener(g_data_device, &data_device_listener, NULL);
-        wl_data_device_start_drag(g_data_device, NULL, g_surface, g_drag_surface, serial);
+        g_data_source = wl_data_device_manager_create_data_source(g_data_device_manager);
+        wl_data_source_add_listener(g_data_source, &data_source_listener, NULL);
+        wl_data_source_offer(g_data_source, "text/plain");
+        wl_data_device_start_drag(g_data_device, g_data_source, g_surface, g_drag_surface, serial);
         wl_surface_attach(g_drag_surface, create_buffer(32, 32, 0xFF00FF00u), 0, 0);
         wl_surface_damage_buffer(g_drag_surface, 0, 0, 32, 32);
         wl_surface_commit(g_drag_surface);
@@ -434,6 +458,7 @@ done:
 
     if (g_cursor_surface) wl_surface_destroy(g_cursor_surface);
     if (g_drag_surface) wl_surface_destroy(g_drag_surface);
+    if (g_data_source) wl_data_source_destroy(g_data_source);
     if (g_data_device) wl_data_device_destroy(g_data_device);
     if (g_data_device_manager) wl_data_device_manager_destroy(g_data_device_manager);
     if (g_toplevel) xdg_toplevel_destroy(g_toplevel);
