@@ -1,66 +1,8 @@
-/*
- * shadow.h - compositor-level shadow support
- *
- * Copyright © 2025 somewm contributors
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or
- * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License along
- * with this program; if not, write to the Free Software Foundation, Inc.,
- * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
- */
-
 #ifndef SOMEWM_SHADOW_H
 #define SOMEWM_SHADOW_H
 
-#include <cairo.h>
 typedef struct lua_State lua_State;
 #include <stdbool.h>
-#include <stdint.h>
-
-/**
- * Gradient slice indices for the shadow nine-patch.
- *
- * The shadow is a rounded rectangle: the object's frame grown by `spread`
- * on every side, translated by the offset, with a `radius`-wide falloff
- * outside its boundary. Corner patches carry the rounded falloff, edge
- * strips carry the straight falloff, and solid rects (see the fill enum)
- * cover the interior.
- *
- *   TL  TOP  TR
- *   L  (fill) R
- *   BL  BOT  BR
- */
-enum {
-    SHADOW_CORNER_TL = 0,
-    SHADOW_CORNER_TR,
-    SHADOW_CORNER_BL,
-    SHADOW_CORNER_BR,
-    SHADOW_EDGE_TOP,
-    SHADOW_EDGE_BOTTOM,
-    SHADOW_EDGE_LEFT,
-    SHADOW_EDGE_RIGHT,
-    SHADOW_SLICE_COUNT
-};
-
-/**
- * Solid interior rects. The corner patches own the four corner squares of
- * the shadow rectangle; these rects cover the rest of the interior.
- */
-enum {
-    SHADOW_FILL_MID = 0,  /**< Full-height band between the corner columns */
-    SHADOW_FILL_LEFT,     /**< Left column between the two left corners */
-    SHADOW_FILL_RIGHT,    /**< Right column between the two right corners */
-    SHADOW_FILL_COUNT
-};
 
 /**
  * Shadow configuration for a single object (client or drawin).
@@ -89,8 +31,6 @@ typedef struct shadow_defaults_t {
 } shadow_defaults_t;
 
 /* ========== Core API ========== */
-
-
 
 /**
  * Get effective shadow configuration for an object.
