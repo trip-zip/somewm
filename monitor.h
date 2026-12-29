@@ -9,8 +9,10 @@
 #include "somewm_types.h"
 
 struct wl_listener;
+struct wlr_backend;
 struct wlr_box;
 struct wlr_output_configuration_v1;
+struct wlr_renderer;
 
 /* Monitor lifecycle */
 void createmon(struct wl_listener *listener, void *data);
@@ -19,6 +21,7 @@ void closemon(Monitor *m);
 void updatemons(struct wl_listener *listener, void *data);
 
 /* Rendering */
+struct wlr_renderer *monitor_create_renderer(struct wlr_backend *b);
 void rendermon(struct wl_listener *listener, void *data);
 void gpureset(struct wl_listener *listener, void *data);
 

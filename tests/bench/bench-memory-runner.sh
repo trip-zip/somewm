@@ -38,7 +38,6 @@ end)
 RCEOF
 
 export WLR_BACKENDS=headless
-export WLR_RENDERER=pixman
 export WLR_WL_OUTPUTS=1
 export NO_AT_BRIDGE=1
 export XDG_RUNTIME_DIR="$TEST_RUNTIME_DIR"

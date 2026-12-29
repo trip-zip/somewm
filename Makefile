@@ -9,7 +9,7 @@
 
 -include .local.mk
 
-.PHONY: all install uninstall clean setup setup-test reconfigure test test-unit test-render test-lua-compat test-check test-signal test-systemd-notify test-exit-no-xwayland test-nested-pointer test-ipc-socket test-client-help test-integration test-orchestrator test-cache-equivalence test-restart test-one-restart test-asan test-one test-visual test-one-visual test-ci test-fast build-test build-bench bench-run bench-run-live bench-json bench-baseline bench-compare bench-check bench-memory bench-flamegraph bench-diff bench-heaptrack profile profile-lua profile-save profile-diff
+.PHONY: all install uninstall clean setup setup-test reconfigure test test-unit test-render test-lua-compat test-check test-signal test-systemd-notify test-exit-no-xwayland test-nested-pointer test-ipc-socket test-renderer-init test-client-help test-integration test-orchestrator test-cache-equivalence test-restart test-one-restart test-asan test-one test-visual test-one-visual test-ci test-fast build-test build-bench bench-run bench-run-live bench-json bench-baseline bench-compare bench-check bench-memory bench-flamegraph bench-diff bench-heaptrack profile profile-lua profile-save profile-diff
 
 # Default build: optimized release, no sanitizers
 all:
@@ -66,7 +66,7 @@ distro-all:
 	 STEPS="$$steps" TEST="$(TEST)" ./tests/distro/run.sh $(if $(JOBS),-j $(JOBS)) all
 
 # Run all tests (fast, no ASAN)
-test: test-unit test-check test-signal test-systemd-notify test-exit-no-xwayland test-nested-pointer test-ipc-socket test-orchestrator test-client-help test-cache-equivalence test-restart test-integration
+test: test-unit test-check test-signal test-systemd-notify test-exit-no-xwayland test-nested-pointer test-ipc-socket test-renderer-init test-orchestrator test-client-help test-cache-equivalence test-restart test-integration
 
 # Parse lua/ with every installed Lua version (no compositor needed)
 test-lua-compat:
@@ -102,6 +102,10 @@ test-exit-no-xwayland: build-test
 test-ipc-socket: build-test
 	@./tests/test-ipc-socket-handoff.sh ./build-test/somewm ./build-test/somewm-client
 	@./tests/test-ipc-socket-live-owner.sh ./build-test/somewm ./build-test/somewm-client
+
+# GLES2 renderer initialization, override warnings, and llvmpipe fallback
+test-renderer-init: build-test
+	@./tests/test-renderer-init.sh ./build-test/somewm ./build-test/somewm-client
 
 # Nested-backend pointer mapping: two compositors, one hosting the other
 test-nested-pointer: build-test

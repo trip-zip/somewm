@@ -41,7 +41,6 @@ mkdir -p "$CONFIG_DIR"
 cp "$ROOT_DIR/tests/rc.lua" "$CONFIG_DIR/rc.lua"
 
 export WLR_BACKENDS=headless
-export WLR_RENDERER=pixman
 export WLR_WL_OUTPUTS=1
 export NO_AT_BRIDGE=1
 export XDG_RUNTIME_DIR="$RUNTIME_DIR"
