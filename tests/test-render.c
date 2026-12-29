@@ -2121,7 +2121,7 @@ static void test_shape_stroke_scope(void) {
 	shape.stroke_width = 0;
 	render_reconcile(f.rs, commands_of(cmds, 2), &hooks, no_bounds);
 	CHECK_EQ(render_buffers_created(f.rs), 0);
-	CHECK_EQ(view_at(&f, 0).pixels, NULL);
+	CHECK(view_at(&f, 0).pixels == NULL);
 	CHECK(!render_point_in_masks(f.rs, 10, 1, 1));
 	CHECK(render_point_in_masks(f.rs, 10, 20, 20));
 	CHECK(!render_hit(f.rs, 1, 1, accept_clip_child, &child));
