@@ -26,7 +26,6 @@ mkdir -m 700 "$TMP_DIR/runtime"
 mkdir -p "$TMP_DIR/config/somewm"
 cp "$ROOT_DIR/tests/rc.lua" "$TMP_DIR/config/somewm/rc.lua"
 
-export WLR_RENDERER=pixman
 export NO_AT_BRIDGE=1
 export XDG_RUNTIME_DIR="$TMP_DIR/runtime"
 export XDG_CONFIG_HOME="$TMP_DIR/config"

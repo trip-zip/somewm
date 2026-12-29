@@ -1,11 +1,15 @@
 /* monitor.c - Monitor/output management for somewm compositor */
 
+#include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
 #include <time.h>
+#include <unistd.h>
+#include <xf86drm.h>
 #include <wayland-server-core.h>
 #include <wlr/backend.h>
 #include <wlr/render/allocator.h>
@@ -367,6 +371,122 @@ focusmon(const Arg *arg)
 	focus_restore(selmon);
 }
 
+static bool
+env_flag_enabled(const char *name)
+{
+	const char *val = getenv(name);
+	if (!val || val[0] == '\0' || strcmp(val, "0") == 0)
+		return false;
+	if (strcmp(val, "1") == 0)
+		return true;
+	warn("ignoring unknown %s=%s (expected 0 or 1)", name, val);
+	return false;
+}
+
+static struct wlr_renderer *
+try_hardware_gles2(struct wlr_backend *b)
+{
+	int backend_drm_fd = wlr_backend_get_drm_fd(b);
+	if (backend_drm_fd >= 0)
+		return wlr_gles2_renderer_create_with_drm_fd(backend_drm_fd);
+
+	if ((b->buffer_caps & WLR_BUFFER_CAP_DMABUF) == 0)
+		return NULL;
+
+	int devices_len = drmGetDevices2(0, NULL, 0);
+	if (devices_len <= 0) {
+		if (devices_len < 0)
+			log_debug("drmGetDevices2 failed: %s", strerror(-devices_len));
+		return NULL;
+	}
+
+	drmDevice **devices = calloc((size_t)devices_len, sizeof(*devices));
+	if (!devices)
+		return NULL;
+
+	devices_len = drmGetDevices2(0, devices, devices_len);
+	if (devices_len < 0) {
+		log_debug("drmGetDevices2 failed: %s", strerror(-devices_len));
+		free(devices);
+		return NULL;
+	}
+
+	struct wlr_renderer *renderer = NULL;
+	for (int i = 0; i < devices_len && !renderer; i++) {
+		if ((devices[i]->available_nodes & (1 << DRM_NODE_RENDER)) == 0)
+			continue;
+
+		const char *name = devices[i]->nodes[DRM_NODE_RENDER];
+		int drm_fd = open(name, O_RDWR | O_CLOEXEC);
+		if (drm_fd < 0) {
+			log_debug("failed to open DRM render node '%s': %s", name, strerror(errno));
+			continue;
+		}
+		renderer = wlr_gles2_renderer_create_with_drm_fd(drm_fd);
+		close(drm_fd);
+	}
+
+	drmFreeDevices(devices, devices_len);
+	free(devices);
+
+	return renderer;
+}
+
+static struct wlr_renderer *
+create_software_gles2(const char *msg)
+{
+	warn("%s", msg);
+	struct wlr_renderer *renderer = wlr_gles2_renderer_create_with_drm_fd(-1);
+	if (!renderer)
+		warn("software GLES2 initialization failed, ensure Mesa EGL/GLES2 software drivers (llvmpipe) are installed");
+	return renderer;
+}
+
+struct wlr_renderer *
+monitor_create_renderer(struct wlr_backend *b)
+{
+	const char *requested = getenv("WLR_RENDERER");
+	if (requested && requested[0] != '\0'
+			&& strcmp(requested, "gles2") != 0
+			&& strcmp(requested, "auto") != 0) {
+		warn("ignoring unsupported WLR_RENDERER=%s (somewm requires GLES2)", requested);
+	}
+
+	struct wlr_renderer *renderer = NULL;
+	const char *render_device = NULL;
+
+	if (env_flag_enabled("WLR_RENDERER_FORCE_SOFTWARE")) {
+		renderer = create_software_gles2("using software GLES2 rendering (WLR_RENDERER_FORCE_SOFTWARE=1)");
+	} else if ((render_device = getenv("WLR_RENDER_DRM_DEVICE")) && render_device[0] != '\0') {
+		/* Explicit render device selection is strict: fail instead of silently
+		 * dropping to software rendering when the requested node is unusable. */
+		int drm_fd = open(render_device, O_RDWR | O_CLOEXEC);
+		if (drm_fd < 0) {
+			warn("failed to open WLR_RENDER_DRM_DEVICE '%s': %s", render_device, strerror(errno));
+			return NULL;
+		}
+		if (drmGetNodeTypeFromFd(drm_fd) != DRM_NODE_RENDER) {
+			warn("WLR_RENDER_DRM_DEVICE '%s' is not a DRM render node", render_device);
+			close(drm_fd);
+			return NULL;
+		}
+		renderer = wlr_gles2_renderer_create_with_drm_fd(drm_fd);
+		close(drm_fd);
+		if (!renderer) {
+			warn("failed to initialize GLES2 on WLR_RENDER_DRM_DEVICE '%s'", render_device);
+			return NULL;
+		}
+	} else {
+		renderer = try_hardware_gles2(b);
+		if (!renderer)
+			renderer = create_software_gles2("no hardware GLES2 renderer available, falling back to software GLES2 (llvmpipe)");
+	}
+
+	if (renderer && env_flag_enabled("WLR_RENDER_NO_EXPLICIT_SYNC"))
+		renderer->features.timeline = false;
+	return renderer;
+}
+
 void
 gpureset(struct wl_listener *listener, void *data)
 {
@@ -376,9 +496,8 @@ gpureset(struct wl_listener *listener, void *data)
     monitor_make_current();
     wl_list_for_each(m, &mons, link) declare_reset_paint(m->declare);
     paint_destroy(painter);
-	if (!(drw = wlr_renderer_autocreate(backend)))
-		die("couldn't recreate renderer");
-    if (!wlr_renderer_is_gles2(drw)) die("somewm draws with GLES2; WLR_RENDERER=pixman is not supported");
+	if (!(drw = monitor_create_renderer(backend)))
+		die("couldn't recreate GLES2 renderer");
     monitor_make_current();
     painter = paint_create();
     if (!painter) die("couldn't recreate paint renderer");

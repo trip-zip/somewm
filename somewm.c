@@ -93,7 +93,6 @@
 #include "protocols.h"
 #include "monitor.h"
 #include "paint.h"
-#include <wlr/render/gles2.h>
 #include "input.h"
 #include "window.h"
 #include "declare.h"
@@ -820,16 +819,13 @@ setup(void)
 
 	window_setup_render_hooks();
 
-	/* Autocreates a renderer, either Pixman, GLES2 or Vulkan for us. The user
-	 * can also specify a renderer using the WLR_RENDERER env var.
-	 * The renderer is responsible for defining the various pixel formats it
-	 * supports for shared memory, this configures that for clients. */
-	if (!(drw = wlr_renderer_autocreate(backend)))
-		die("couldn't create renderer; somewm requires GLES2 (WLR_RENDERER=gles2); run with WLR_DEBUG=1 for more details");
-    if (!wlr_renderer_is_gles2(drw)) die("somewm requires GLES2; on a host without a GPU, use WLR_RENDERER=gles2 with a software GL stack");
-    monitor_make_current();
-    painter = paint_create();
-    if (!painter) die("couldn't create paint renderer");
+	/* Always use GLES2; fall back to software GLES2 (llvmpipe) when no
+	 * hardware DRM render node or driver is available. */
+	if (!(drw = monitor_create_renderer(backend)))
+		die("couldn't create GLES2 renderer, run with -d for details");
+	monitor_make_current();
+	painter = paint_create();
+	if (!painter) die("couldn't create paint renderer");
 	wl_signal_add(&drw->events.lost, &gpu_reset);
 
 	wlr_renderer_init_wl_shm(drw, dpy);
@@ -844,8 +840,11 @@ setup(void)
 	 * The allocator is the bridge between the renderer and the backend. It
 	 * handles the buffer creation, allowing wlroots to render onto the
 	 * screen */
-	if (!(alloc = wlr_allocator_autocreate(backend, drw)))
+	if (!(alloc = wlr_allocator_autocreate(backend, drw))) {
+		if (wlr_renderer_get_drm_fd(drw) < 0)
+			warn("software GLES2 requires /dev/udmabuf or a DRM device for buffer allocation");
 		die("couldn't create allocator");
+	}
 
 	/* This creates some hands-off wlroots interfaces. The compositor is
 	 * necessary for clients to allocate surfaces and the data device manager
