@@ -148,13 +148,15 @@ function clay.describe(c, allocation, order)
         pixels.w, pixels.h, pixels.wsrc, pixels.hsrc = committed.width, committed.height, "protocol", "protocol"
         pixels.wmin, pixels.wmax, pixels.hmin, pixels.hmax = nil, nil, nil, nil
         slot.w, slot.h, slot.wsrc, slot.hsrc = committed.width, committed.height, "protocol", "protocol"
-    elseif floating then
+    elseif floating and not accept then
         -- Past a size hint the slot takes the hint and the frame fits it.
         local chrome = {w = 2 * bw + (left and left.w or 0) + (right and right.w or 0),
             h = 2 * bw + (top and top.h or 0) + (bottom and bottom.h or 0)}
         for axis, extent in pairs(chrome) do
             local content = frame[axis] - extent
-            local size = math.max(math.min(content, pixels[axis .. "max"] or content), pixels[axis .. "min"] or 0)
+            local size = content
+            if pixels[axis .. "min"] then size = math.max(size, pixels[axis .. "min"]) end
+            if pixels[axis .. "max"] then size = math.min(size, pixels[axis .. "max"]) end
             if size ~= content then
                 slot[axis], slot[axis .. "src"] = size, "protocol"
                 frame[axis], frame[axis .. "src"] = "fit", "protocol"
@@ -234,6 +236,16 @@ function clay.describe(c, allocation, order)
             frame.x, frame.y, frame._attach = 0, 0, nil
             frame.parent, frame.own = point, point
         end
+    end
+    -- A titlebar fills a fitted axis instead of stretching the frame past
+    -- the slot (third_party/clay.h:1934-1953).
+    if box.w == "fit" then
+        if top then top.w = {percent = 1} end
+        if bottom then bottom.w = {percent = 1} end
+    end
+    if box.h == "fit" then
+        if left then left.h = {percent = 1} end
+        if right then right.h = {percent = 1} end
     end
     if path then
         local shape = c.shape

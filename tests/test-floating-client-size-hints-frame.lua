@@ -6,11 +6,12 @@
 -- luacheck: globals screen awesome client
 local runner = require('_runner')
 local awful = require('awful')
+local wibox = require('wibox')
 local utils = require('_utils')
 
 local binary = assert(utils.binary_or_skip('./build-test/test-transient-client'))
 local class = 'hints_frame'
-local hints = '0x0-0x120,0x260-0x0'
+local hints = '0x0-0x120,0x260-0x0,0x0-140x0,240x0-0x0'
 local c, other, history, g0, chrome_w, chrome_h
 
 local function show(g)
@@ -65,7 +66,13 @@ local function on_manage(cl)
     if cl.class ~= class then return end
     cl.floating = true
     cl.border_width = 2
-    awful.titlebar(cl, {size = 30})
+    awful.titlebar(cl, {size = 30}):setup {
+        nil,
+        {widget = wibox.widget.textbox,
+            text = 'A title much wider than the shrunk floating window width'},
+        nil,
+        layout = wibox.layout.align.horizontal,
+    }
     awful.titlebar(cl, {size = 20, position = 'left'})
 end
 
@@ -104,6 +111,18 @@ runner.run_steps({
     -- A min height above its size: the frame grows to it.
     function(n)
         if not wait_frame(n, 200, 260, 'min height 260') then return end
+        signal()
+        return true
+    end,
+    -- A max width below its size: the frame shrinks to it.
+    function(n)
+        if not wait_frame(n, 140, 260, 'max width 140') then return end
+        signal()
+        return true
+    end,
+    -- A min width above its size: the frame grows to it.
+    function(n)
+        if not wait_frame(n, 240, 260, 'min width 240') then return end
         return true
     end,
     function()
