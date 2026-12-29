@@ -26,8 +26,9 @@ runner.run_async(function()
     end, 10), "the open menu is not under the pointer")
 
     os.execute("kill -USR1 " .. pid)
-    async.sleep(0.5)
-    assert(mouse.object_under_pointer() == nil, "the closed menu is still under the pointer")
+    assert(async.wait_for_condition(function()
+        return mouse.object_under_pointer() == nil
+    end, 5), "the closed menu is still under the pointer")
 
     os.execute("kill " .. pid)
     runner.done()
