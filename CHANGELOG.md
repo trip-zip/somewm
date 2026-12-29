@@ -77,6 +77,9 @@ All notable changes to somewm will be documented in this file.
 - The screen no longer flickers on NVIDIA GPUs.
 - Logging in through a display manager works again after a login session ended without stopping somewm. Before, each login failed with "A somewm session is already running." until the user manager stopped.
 - A floating Wayland window that resizes itself, such as a dialog that expands to show details, keeps its new size.
+- The hotkeys popup names keygroup keys by symbol and abbreviates five or more consecutive keys into a range (`Super+1…9` instead of `Super+#10/#11/…`).
+- `awful.keyboard.get_key_name` resolves `#keycode` strings and digit strings such as `"1"` to their key symbol.
+- The hotkeys popup no longer errors when five or more keys outside a keygroup share a description.
 
 ## [2.1.2] - 2026-11-06
 
