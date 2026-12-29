@@ -31,7 +31,10 @@ runner.run_async(function()
     assert(probe.count(w, '^drag_motion 0 ') == 0,
         probe.count(w, '^drag_motion 0 ') .. ' drag motions with time 0')
 
-    async.sleep(1.5)
+    assert(async.wait_for_condition(function()
+        return not mouse.coords().buttons[1]
+    end, 5, 0.02), 'drag button did not release')
     box.visible = false
+    probe.reset()
     runner.done()
 end)
