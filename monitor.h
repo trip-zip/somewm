@@ -21,7 +21,7 @@ void closemon(Monitor *m);
 void updatemons(struct wl_listener *listener, void *data);
 
 /* Rendering */
-struct wlr_renderer *monitor_create_renderer(struct wlr_backend *b);
+struct wlr_renderer *monitor_create_renderer(struct wlr_backend *b, bool allow_software_fallback);
 void rendermon(struct wl_listener *listener, void *data);
 void gpureset(struct wl_listener *listener, void *data);
 

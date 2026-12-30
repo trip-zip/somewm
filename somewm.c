@@ -821,7 +821,7 @@ setup(void)
 
 	/* Always use GLES2; fall back to software GLES2 (llvmpipe) when no
 	 * hardware DRM render node or driver is available. */
-	if (!(drw = monitor_create_renderer(backend)))
+	if (!(drw = monitor_create_renderer(backend, true)))
 		die("couldn't create GLES2 renderer, run with -d for details");
 	monitor_make_current();
 	painter = paint_create();

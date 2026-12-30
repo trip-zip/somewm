@@ -443,7 +443,7 @@ create_software_gles2(const char *msg)
 }
 
 struct wlr_renderer *
-monitor_create_renderer(struct wlr_backend *b)
+monitor_create_renderer(struct wlr_backend *b, bool allow_software_fallback)
 {
 	const char *requested = getenv("WLR_RENDERER");
 	if (requested && requested[0] != '\0'
@@ -478,8 +478,13 @@ monitor_create_renderer(struct wlr_backend *b)
 		}
 	} else {
 		renderer = try_hardware_gles2(b);
-		if (!renderer)
+		if (!renderer) {
+			if (!allow_software_fallback) {
+				warn("hardware GLES2 renderer could not be recreated after GPU reset");
+				return NULL;
+			}
 			renderer = create_software_gles2("no hardware GLES2 renderer available, falling back to software GLES2 (llvmpipe)");
+		}
 	}
 
 	if (renderer && env_flag_enabled("WLR_RENDER_NO_EXPLICIT_SYNC"))
@@ -496,7 +501,8 @@ gpureset(struct wl_listener *listener, void *data)
     monitor_make_current();
     wl_list_for_each(m, &mons, link) declare_reset_paint(m->declare);
     paint_destroy(painter);
-	if (!(drw = monitor_create_renderer(backend)))
+	bool allow_software_fallback = wlr_renderer_get_drm_fd(old_drw) < 0;
+	if (!(drw = monitor_create_renderer(backend, allow_software_fallback)))
 		die("couldn't recreate GLES2 renderer");
     monitor_make_current();
     painter = paint_create();
