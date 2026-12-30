@@ -4911,8 +4911,6 @@ client_class_setup(lua_State *L)
     luaA_class_set_tostring(&client_class, (lua_class_propfunc_t) client_tostring);
 
     const lua_class_property_t properties[] = {
-        { "parent", NULL, (lua_class_propfunc_t) luaA_client_get_parent, NULL },
-        { "children", NULL, (lua_class_propfunc_t) luaA_client_get_children, NULL },
         { "above", (lua_class_propfunc_t) luaA_client_set_above, (lua_class_propfunc_t) luaA_client_get_above, (lua_class_propfunc_t) luaA_client_set_above },
         { "aspect_ratio", (lua_class_propfunc_t) luaA_client_set_aspect_ratio, (lua_class_propfunc_t) luaA_client_get_aspect_ratio, (lua_class_propfunc_t) luaA_client_set_aspect_ratio },
         { "below", (lua_class_propfunc_t) luaA_client_set_below, (lua_class_propfunc_t) luaA_client_get_below, (lua_class_propfunc_t) luaA_client_set_below },
@@ -4967,6 +4965,12 @@ client_class_setup(lua_State *L)
         { "xdg_maximized", NULL, (lua_class_propfunc_t) luaA_client_get_xdg_maximized, NULL },
     };
     luaA_class_add_properties(&client_class, properties, countof(properties));
+    if (node_face_enabled()) {
+        luaA_class_add_property(&client_class, "parent", NULL,
+                                (lua_class_propfunc_t) luaA_client_get_parent, NULL);
+        luaA_class_add_property(&client_class, "children", NULL,
+                                (lua_class_propfunc_t) luaA_client_get_children, NULL);
+    }
     /* _buttons is a method (in client_meta), not a property - matches AwesomeWM */
 }
 

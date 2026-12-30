@@ -41,6 +41,7 @@ fi
 # Setup Lua path to include tests directory
 export LUA_PATH="$ROOT_DIR/lua/?.lua;$ROOT_DIR/lua/?/init.lua;$ROOT_DIR/tests/?.lua;;"
 export SOMEWM_SKIP_INSTALLED_LUA=1
+export SOMEWM_INTERNAL_UI_TEST="${SOMEWM_INTERNAL_UI_TEST:-1}"
 export FONTCONFIG_FILE="$ROOT_DIR/tests/fonts.conf"
 # tests/xdg holds fixture icons that menubar.utils.lookup_icon finds by name
 export XDG_DATA_DIRS="$ROOT_DIR/tests/xdg:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"

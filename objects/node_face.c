@@ -7,6 +7,7 @@
 #include "common/luaobject.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static lua_class_t node_class;
@@ -19,6 +20,13 @@ typedef struct {
 } node_face_t;
 
 LUA_CLASS_FUNCS(node, node_class)
+
+bool
+node_face_enabled(void)
+{
+	const char *env = getenv("SOMEWM_INTERNAL_UI_TEST");
+	return env && strcmp(env, "1") == 0;
+}
 
 struct node *
 node_face_check(lua_State *L, int index)
