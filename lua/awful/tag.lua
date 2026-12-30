@@ -259,6 +259,7 @@ function tag.add(name, props)
 
     -- Start with a fresh property table to avoid collisions with unsupported data
     newtag._private.awful_tag_properties = {screen=properties.screen, index=properties.index}
+    newtag._screen = properties.screen
 
     newtag.activated = true
 
@@ -1420,6 +1421,9 @@ function tag.setproperty(t, prop, value)
 
     if t._private.awful_tag_properties[prop] ~= value then
         t._private.awful_tag_properties[prop] = value
+        if prop == "screen" then
+            t._screen = get_screen(value)
+        end
         t:emit_signal("property::" .. prop)
     end
 end
@@ -1583,6 +1587,7 @@ capi.screen.connect_signal("removed", function(s)
         if t._private.awful_tag_properties then
             t._private.awful_tag_properties.screen = nil
         end
+        t._screen = nil
     end
     data.history[s] = nil
 end)
