@@ -25,7 +25,7 @@ Built on [wlroots](https://gitlab.freedesktop.org/wlroots/wlroots) 0.20.2 or new
 | Lua API | AwesomeWM's, follows AwesomeWM master | AwesomeWM's, minus what 2.1 removed |
 | Receives | Crash fixes, build fixes, AwesomeWM ports | Features and fixes |
 
-Use 1.4 if your config has widgets with their own `fit` or `draw`, walks `wibox.hierarchy`, or measures text with `textbox:get_preferred_size`. On 2.x such a widget is left out and the log names it. Otherwise use 2.x. The [2.0 to 2.1 upgrade guide](https://somewm.org/docs/next/getting-started/upgrading-from-2.0/) lists everything that was removed.
+Use 1.4 if your config has widgets with their own `fit` or `draw`, walks `wibox.hierarchy`, or measures text with `textbox:get_preferred_size`. On 2.x such a widget is left out and the log names it. Otherwise use 2.x. The [2.0 to 2.1 upgrade guide](https://somewm.org/docs/getting-started/upgrading-from-2.0/) lists everything that was removed.
 
 Only the newest 2.x release gets fixes. 2.0 ended at 2.0.1. `somewm-git` builds `main` and moves to each new 2.x release when it lands, including releases that remove API.
 
@@ -45,7 +45,7 @@ make
 sudo make install
 ```
 
-For Debian, Fedora, NixOS, and detailed instructions, see the [Installation Guide](https://somewm.org/docs/next/getting-started/installation).
+For Debian, Fedora, NixOS, and detailed instructions, see the [Installation Guide](https://somewm.org/docs/getting-started/installation).
 
 **wlroots.** somewm links an installed wlroots 0.20.2 or newer in the 0.20 series when it finds one (`wlroots0.20` on Arch). It must include GLES2, XWayland, DRM, libinput, X11 and session support. When none is installed, the build downloads wlroots 0.20.2 and builds it into somewm. wlroots needs wayland 1.24.0, libdrm 2.4.129, xkbcommon 1.8.0, pixman 0.46.0, wayland-protocols 1.47 and libdisplay-info 0.2.0 or newer. Each one that is older is downloaded at a fixed version and built alongside it. Debian 13 and Ubuntu 24.04 build this way. Pass `--wrap-mode=nofallback` to `meson setup` to forbid downloads.
 
@@ -67,16 +67,16 @@ Validate your config before switching:
 somewm --check
 ```
 
-See [First Launch](https://somewm.org/docs/next/getting-started/first-launch) for configuration and migrating from AwesomeWM.
+See [First Launch](https://somewm.org/docs/getting-started/first-launch) for configuration and migrating from AwesomeWM.
 
 ## Documentation
 
 Full documentation at **[somewm.org](https://somewm.org)**:
 
-- [Getting Started](https://somewm.org/docs/next/getting-started/installation) - Installation, first launch, migration
-- [Tutorials](https://somewm.org/docs/next/tutorials/basics) - Keybindings, widgets, themes
-- [Wayland Protocols](https://somewm.org/docs/next/reference/wayland-protocols) - Protocols somewm advertises to clients
-- [Troubleshooting](https://somewm.org/docs/next/troubleshooting) - Common issues and solutions
+- [Getting Started](https://somewm.org/docs/getting-started/installation) - Installation, first launch, migration
+- [Tutorials](https://somewm.org/docs/tutorials/basics) - Keybindings, widgets, themes
+- [Wayland Protocols](https://somewm.org/docs/reference/wayland-protocols) - Protocols somewm advertises to clients
+- [Troubleshooting](https://somewm.org/docs/troubleshooting) - Common issues and solutions
 
 ## Contributing
 
