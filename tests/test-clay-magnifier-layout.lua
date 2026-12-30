@@ -17,11 +17,7 @@ runner.run_async(function()
         if count>0 then
             reports[count]=os.tmpname()
             awful.spawn{binary,'MAG_'..count,reports[count],count==1 and '1400' or '0',colors[count]}
-            for _=1,30 do
-                clients[count]=utils.find_client_by_class('MAG_'..count)
-                if clients[count] then break end
-                async.sleep(0.02)
-            end
+            clients[count]=async.wait_for_client('MAG_'..count,5)
             local c=assert(clients[count],'client missing')
             c.floating,c.shadow,c.border_width=false,false,1
             c.size_hints_honor=false
@@ -38,7 +34,7 @@ runner.run_async(function()
                 s.selected_tag.gap=gap
                 for _,factor in ipairs{0.25,0.49,0.81} do
                     s.selected_tag.master_width_factor=factor
-                    async.sleep(0.10)
+                    utils.wait_for_solve(s)
                     local name=string.format('magnifier-%d-focus%d-gap%d-factor%d',count,focused,gap,factor*100)
                     local dump=awesome._clay_tree(s)
                     if not dump:find('derived 0',1,true) then failures[#failures+1]=name end
@@ -75,7 +71,7 @@ runner.run_async(function()
                 end
                 c:connect_signal('button::press',press);c:connect_signal('button::release',release)
                 awful.spawn{pointer,'click','640','360','1280','720','left'}
-                for _=1,30 do if #events==2 then break end;async.sleep(0.02) end
+                async.wait_for_condition(function() return #events==2 end,2,0.02)
                 assert(table.concat(events,',')=='press,release','focused original client did not receive pointer input')
                 c:disconnect_signal('button::press',press);c:disconnect_signal('button::release',release)
             end
@@ -87,7 +83,7 @@ runner.run_async(function()
     s.selected_tag.master_width_factor=0.25
     for _,gap in ipairs{0,8} do
         s.selected_tag.gap=gap
-        async.sleep(0.12)
+        utils.wait_for_solve(s)
         local dump=awesome._clay_tree(s)
         local line=assert(dump:match('SURFACE MAG_1 [^\n]+'))
         local width=tonumber(line:match('box %-?%d+,%-?%d+ (%d+)x'))

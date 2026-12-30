@@ -40,10 +40,9 @@ runner.run_async(function()
     local function transition(label,mutate,queued)
         phase=label;presses=0;releases=0;finished=math.huge
         if queued then
-            -- The pointer client connects and starts its motion roundtrips
-            -- before the mutation, then its press queues while layout works.
-            finished=0;click(host.x+2,host.y+2);async.sleep(.07)
-            presses=0;releases=0;finished=math.huge
+            -- Spawn the pointer client before the mutation so its events
+            -- queue while layout works and dispatch only after finished.
+            click(host.x+2,host.y+2)
         end
         mutate()
         awesome._test_redeclare()
