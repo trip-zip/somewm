@@ -5676,7 +5676,7 @@ typedef struct {
  * \return The matching tag, or NULL if the new config has nothing to match.
  */
 static tag_t *
-tag_resolve_snapshot(const tag_snapshot_t *ts)
+tag_resolve_snapshot(lua_State *L, const tag_snapshot_t *ts)
 {
 	screen_t *screen;
 
@@ -5685,7 +5685,7 @@ tag_resolve_snapshot(const tag_snapshot_t *ts)
 	screen = globalconf.screens.tab[ts->screen_index];
 
 	foreach(tag, globalconf.tags)
-		if ((*tag)->screen == screen && (*tag)->name && !strcmp(ts->name, (*tag)->name))
+		if (tag_get_screen(L, *tag) == screen && (*tag)->name && !strcmp(ts->name, (*tag)->name))
 			return *tag;
 	return NULL;
 }
@@ -6026,8 +6026,9 @@ luaA_hot_reload(void)
 		int j, k;
 
 		ts->screen_index = -1;
+		screen_t *tag_screen = tag_get_screen(L, t);
 		for (j = 0; j < globalconf.screens.len; j++)
-			if (globalconf.screens.tab[j] == t->screen) {
+			if (globalconf.screens.tab[j] == tag_screen) {
 				ts->screen_index = j;
 				break;
 			}
@@ -6339,7 +6340,7 @@ luaA_hot_reload(void)
 			goto fail;
 		}
 		for (i = 0; i < num_tags; i++)
-			tag_map[i] = tag_resolve_snapshot(&tag_snaps[i]);
+			tag_map[i] = tag_resolve_snapshot(L, &tag_snaps[i]);
 	}
 
 	/* Re-select the old layout from each matched tag's rebuilt layout list,
@@ -6411,7 +6412,7 @@ luaA_hot_reload(void)
 			tag_t *tag = globalconf.tags.tab[j];
 			bool view = false;
 
-			if (tag->screen != screen)
+			if (tag_get_screen(L, tag) != screen)
 				continue;
 			for (t = 0; t < num_tags; t++)
 				if (tag_snaps[t].selected && tag_map[t] == tag)
