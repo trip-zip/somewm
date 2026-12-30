@@ -16,11 +16,7 @@ runner.run_async(function()
     for count=1,3 do
         reports[count]=os.tmpname()
         awful.spawn{binary,'CORNER_HINT_'..count,reports[count],count==1 and '900' or '0',colors[count]}
-        for _=1,30 do
-            clients[count]=utils.find_client_by_class('CORNER_HINT_'..count)
-            if clients[count] then break end
-            async.sleep(0.02)
-        end
+        clients[count]=async.wait_for_client('CORNER_HINT_'..count,5)
         local c=assert(clients[count]);c.floating,c.shadow,c.border_width=false,false,1
         c.size_hints_honor=count==1
         for _,signal in ipairs{'button::press','button::release'} do
@@ -40,7 +36,7 @@ runner.run_async(function()
                 for _,gap in ipairs{0,8} do
                     s.selected_tag.gap,s.selected_tag.gap_single_client=gap,true
                     client.focus=clients[1];clients[1]:raise()
-                    async.sleep(0.12)
+                    utils.wait_for_solve(s)
                     local name=kind..'-'..count..'-minimum-gap'..gap
                     local dump=awesome._clay_tree(s)
                     example.save(name,dump)
@@ -57,14 +53,19 @@ runner.run_async(function()
                     assert(sw==cw and sh==ch,'configure differs from solved surface')
                     if tonumber(sw)~=math.max(900,width-2-2*gap) then failures[#failures+1]=name..'-surface-minimum' end
                     assert(line:find('w=grow>=900',1,true),'protocol floor absent')
-                    local r,gc,b=capture.read(surface(root.content()),700,100)
-                    local color=string.format('%02x%02x%02x',r,gc,b)
-                    local visible
-                    for i,obj in ipairs(clients) do if colors[i]:sub(3)==color then visible=obj end end
-                    assert(visible,'unexpected overlap pixel')
+                    local color,visible
+                    async.wait_for_condition(function()
+                        local r,gc,b=capture.read(surface(root.content()),700,100)
+                        color=string.format('%02x%02x%02x',r,gc,b)
+                        for i,obj in ipairs(clients) do
+                            if colors[i]:sub(3)==color then visible=obj; return true end
+                        end
+                        return false
+                    end,2,0.02)
+                    assert(visible,'unexpected overlap pixel: '..tostring(color))
                     events={}
                     awful.spawn{pointer,'click','700','100','1280','720','left'}
-                    for _=1,30 do if #events==2 then break end;async.sleep(0.02) end
+                    async.wait_for_condition(function() return #events==2 end,2,0.02)
                     local input=table.concat(events,',')
                     assert(input=='button::press:'..visible.class..',button::release:'..visible.class,
                         'paint and original-client input disagree')
