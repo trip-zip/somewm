@@ -1702,7 +1702,7 @@ luaA_screen_index(lua_State *L)
 	s = luaA_checkscreen(L, 1);
 	(void)s;  /* Used for validation */
 
-	if (strcmp(key, "tree") == 0)
+	if (strcmp(key, "tree") == 0 && node_face_enabled())
 		return node_face_push(L, s->node);
 
 	/* Check for properties */
@@ -1769,7 +1769,7 @@ luaA_screen_newindex(lua_State *L)
 	screen_t *screen = luaA_checkscreen(L, 1);
 	const char *key = luaL_checkstring(L, 2);
 
-	if (strcmp(key, "tree") == 0)
+	if (strcmp(key, "tree") == 0 && node_face_enabled())
 		return luaL_error(L, "screen.tree is read-only");
 
 	/* Only 'name' property is writable */

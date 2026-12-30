@@ -3412,7 +3412,8 @@ luaA_register_state(lua_State *L)
 	luaA_signal_setup(L);
 	key_class_setup(L);  /* AwesomeWM key object class */
 	tag_class_setup(L);
-	node_face_class_setup(L);
+	if (node_face_enabled())
+		node_face_class_setup(L);
 	window_class_setup(L);  /* Setup window base class first */
 	client_class_setup(L);
 	screen_class_setup(L);

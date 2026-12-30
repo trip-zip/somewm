@@ -43,6 +43,7 @@ export SOMEWM_BINARY="$SOMEWM"
 # copying it, so changes to tests/rc.lua reach this suite too. The orchestrator
 # never scrubs the environment, so the compositor inherits this.
 export SOMEWM_TEST_BASE_RC="$ROOT_DIR/tests/rc.lua"
+export SOMEWM_INTERNAL_UI_TEST="${SOMEWM_INTERNAL_UI_TEST:-1}"
 
 # Instances live under our own runtime dir so nothing can collide with the
 # developer's session. run-restart.sh sets this; a standalone run makes its own.

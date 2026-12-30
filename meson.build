@@ -836,6 +836,7 @@ somewm_desktop_exec = 'somewm'
 # Lua libraries
 install_subdir(
   'lua',
+  exclude_directories: ['ui'],
   install_dir: get_option('datadir') / 'somewm',
 )
 
