@@ -242,10 +242,11 @@ tag_view(lua_State *L, int udx, bool view)
 		 * Monitor pointer of their own; resolve them through the overlapping
 		 * physical output so changing a tag on a fake half also refreshes
 		 * visibility and layout immediately. */
-		if (tag->screen) {
-			Monitor *monitor = tag->screen->monitor;
+		screen_t *screen = tag_get_screen(L, tag);
+		if (screen) {
+			Monitor *monitor = screen->monitor;
 			if (!monitor)
-				monitor = luaA_monitor_get_by_screen(L, tag->screen);
+				monitor = luaA_monitor_get_by_screen(L, screen);
 			if (monitor)
 				some_monitor_arrange(monitor);
 		}
@@ -335,43 +336,56 @@ luaA_tag_set_activated(lua_State *L, tag_t *tag)
 }
 
 /* ========================================================================
- * AwesomeWM-compatible properties: screen, mfact, nmaster
+ * AwesomeWM-compatible properties: mfact, nmaster
  * ======================================================================== */
 
-/** Get tag screen property
+/** Read a tag's screen from awful.tag's property table.
  * \param L Lua state
  * \param tag Tag object
- * \return 1 (pushes screen object or nil)
+ * \return Screen object pointer, or NULL if unset or invalid
  */
-static int
-luaA_tag_get_screen(lua_State *L, tag_t *tag)
+screen_t *
+tag_get_screen(lua_State *L, tag_t *tag)
 {
-	if (tag->screen)
-		luaA_object_push(L, tag->screen);
-	else
-		lua_pushnil(L);
-	return 1;
-}
+	screen_t *screen = NULL;
 
-/** Set tag screen property
- * \param L Lua state
- * \param tag Tag object
- * \return 0
- */
-static int
-luaA_tag_set_screen(lua_State *L, tag_t *tag)
-{
-	screen_t *new_screen = NULL;
+	if (!L || !tag)
+		return NULL;
 
-	if (!lua_isnil(L, -1))
-		new_screen = luaA_checkscreen(L, -1);
-
-	if (tag->screen != new_screen) {
-		tag->screen = new_screen;
-		luaA_awm_object_emit_signal(L, -3, "property::screen", 0);
+	luaA_object_push(L, tag);
+	if (lua_isnil(L, -1)) {
+		lua_pop(L, 1);
+		return NULL;
 	}
 
-	return 0;
+	lua_getfield(L, -1, "_private");
+	lua_remove(L, -2);
+	if (!lua_istable(L, -1)) {
+		lua_pop(L, 1);
+		return NULL;
+	}
+
+	lua_getfield(L, -1, "awful_tag_properties");
+	lua_remove(L, -2);
+	if (!lua_istable(L, -1)) {
+		lua_pop(L, 1);
+		return NULL;
+	}
+
+	lua_getfield(L, -1, "screen");
+	lua_remove(L, -2);
+	if (lua_isnumber(L, -1)) {
+		int idx = (int)lua_tointeger(L, -1);
+		if (idx >= 1 && idx <= globalconf.screens.len)
+			screen = globalconf.screens.tab[idx - 1];
+	} else if (!lua_isnil(L, -1)) {
+		screen = luaA_toscreen(L, -1);
+	}
+	lua_pop(L, 1);
+
+	if (screen && !screen->valid)
+		return NULL;
+	return screen;
 }
 
 /** Get tag mfact property
@@ -405,8 +419,9 @@ luaA_tag_set_mfact(lua_State *L, tag_t *tag)
 		luaA_awm_object_emit_signal(L, -3, "property::mfact", 0);
 
 		/* Trigger layout update if this tag is selected */
-		if (tag->selected && tag->screen && tag->screen->monitor) {
-			some_monitor_arrange(tag->screen->monitor);
+		screen_t *screen = tag_get_screen(L, tag);
+		if (tag->selected && screen && screen->monitor) {
+			some_monitor_arrange(screen->monitor);
 		}
 	}
 
@@ -443,8 +458,9 @@ luaA_tag_set_nmaster(lua_State *L, tag_t *tag)
 		luaA_awm_object_emit_signal(L, -3, "property::nmaster", 0);
 
 		/* Trigger layout update if this tag is selected */
-		if (tag->selected && tag->screen && tag->screen->monitor) {
-			some_monitor_arrange(tag->screen->monitor);
+		screen_t *screen = tag_get_screen(L, tag);
+		if (tag->selected && screen && screen->monitor) {
+			some_monitor_arrange(screen->monitor);
 		}
 	}
 
@@ -556,7 +572,6 @@ tag_class_setup(lua_State *L)
 		{ "name", (lua_class_propfunc_t) luaA_tag_set_name, (lua_class_propfunc_t) luaA_tag_get_name, (lua_class_propfunc_t) luaA_tag_set_name },
 		{ "selected", (lua_class_propfunc_t) luaA_tag_set_selected, (lua_class_propfunc_t) luaA_tag_get_selected, (lua_class_propfunc_t) luaA_tag_set_selected },
 		{ "activated", (lua_class_propfunc_t) luaA_tag_set_activated, (lua_class_propfunc_t) luaA_tag_get_activated, (lua_class_propfunc_t) luaA_tag_set_activated },
-		{ "screen", (lua_class_propfunc_t) luaA_tag_set_screen, (lua_class_propfunc_t) luaA_tag_get_screen, (lua_class_propfunc_t) luaA_tag_set_screen },
 		{ "mfact", (lua_class_propfunc_t) luaA_tag_set_mfact, (lua_class_propfunc_t) luaA_tag_get_mfact, (lua_class_propfunc_t) luaA_tag_set_mfact },
 		{ "nmaster", (lua_class_propfunc_t) luaA_tag_set_nmaster, (lua_class_propfunc_t) luaA_tag_get_nmaster, (lua_class_propfunc_t) luaA_tag_set_nmaster },
 	};

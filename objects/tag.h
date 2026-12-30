@@ -63,8 +63,6 @@ typedef struct tag_t
     client_array_t clients;
 
     /* AwesomeWM-compatible per-tag properties */
-    /** Which screen this tag belongs to */
-    screen_t *screen;
     /** Master width factor (0.0-1.0, 0.0 = use monitor default) */
     float mfact;
     /** Number of master windows (0 = use monitor default) */
@@ -103,6 +101,7 @@ void luaA_tags_init(lua_State *L, int tagcount, const char **tagnames);
 /* Property accessors (AwesomeWM compatibility) */
 bool tag_get_selected(tag_t *);
 char *tag_get_name(tag_t *);
+screen_t *tag_get_screen(lua_State *L, tag_t *tag);
 
 #endif /* SOMEWM_OBJECTS_TAG_H */
 /* vim: filetype=c:expandtab:shiftwidth=4:tabstop=8:softtabstop=4:textwidth=80 */

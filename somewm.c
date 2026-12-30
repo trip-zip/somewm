@@ -5387,7 +5387,7 @@ mapnotify(struct wl_listener *listener, void *data)
 		for (i = 0; i < globalconf.tags.len; i++) {
 			tag = globalconf.tags.tab[i];
 			/* Check if tag is selected using array system */
-			if (tag->selected && tag->screen == target_screen) {
+			if (tag->selected && tag_get_screen(L, tag) == target_screen) {
 				/* Push tag to Lua stack */
 				luaA_object_push(L, tag);
 				/* Tag the client (pops tag from stack, takes reference) */
