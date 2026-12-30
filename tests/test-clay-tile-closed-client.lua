@@ -13,11 +13,15 @@ local function check(dump, clients, expected, killed)
     assert(not dump:find(killed, 1, true), 'closed client remains in the dump: ' .. killed)
     local count = 0
     for line in dump:gmatch('[^\n]+') do
-        if line:match('^%s*CLIENT ') then
+        if line:match('^%s*CELL ') then
             count = count + 1
             local x, y, w, h = line:match('box (%-?%d+),(%-?%d+) (%d+)x(%d+)')
             assert(table.concat({x, y, w, h}, ',') == table.concat(expected[count] or {}, ','), line)
             assert(line:find(clients[count].class, 1, true), line)
+            local box = table.concat(expected[count], ',')
+            local cx, cy, cw, ch = dump:match('CLIENT ' .. clients[count].class .. ' [^\n]-box (%-?%d+),(%-?%d+) (%d+)x(%d+)')
+            assert(cx and table.concat({cx, cy, cw, ch}, ',') == box,
+                'missing or mismatched CLIENT for ' .. clients[count].class .. '\n' .. dump)
         end
     end
     assert(count == 2, 'expected two declared clients, got ' .. count)

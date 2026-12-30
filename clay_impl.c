@@ -394,10 +394,9 @@ tail_bounds_walk(Clay_Context *context, Clay_LayoutElement *el,
     }
 }
 
-/* Detach an in-flow exiting client to the root at its last box so it paints
- * above remaining tiled siblings' floating surfaces, and fold its prior-frame
- * floating surface leaf into its cloned slot so Clay carries it across every
- * exit frame. */
+/* Detach an exiting client to the root at its last box, and fold its
+ * prior-frame floating surface leaf into its cloned slot so Clay carries it
+ * across every exit frame. */
 void
 clay_exit_prepare(Clay_ElementId id, Clay_ElementId slot_id, Clay_ElementId surface_id)
 {
@@ -413,17 +412,19 @@ clay_exit_prepare(Clay_ElementId id, Clay_ElementId slot_id, Clay_ElementId surf
     bool has_surface = surface_item != &Clay_LayoutElementHashMapItem_DEFAULT
         && surface_item->generation == context->generation + 1
         && surface_item->layoutElement && !surface_item->layoutElement->isTextElement;
-    if (data->elementThisFrame->config.floating.attachTo == CLAY_ATTACH_TO_NONE) {
-        Clay_LayoutElementHashMapItem *item = Clay__GetHashMapItem(id.id);
-        if (item != &Clay_LayoutElementHashMapItem_DEFAULT) {
-            data->elementThisFrame->config.floating.attachTo = CLAY_ATTACH_TO_ROOT;
-            data->elementThisFrame->config.floating.offset = (Clay_Vector2){
-                item->boundingBox.x, item->boundingBox.y};
-            data->elementThisFrame->config.floating.parentId =
-                Clay__HashString(CLAY_STRING("Clay__RootContainer"), 0).id;
-            data->elementThisFrame->config.floating.zIndex = has_surface
-                ? surface_item->layoutElement->config.floating.zIndex : 0;
-        }
+    Clay_LayoutElementHashMapItem *item = Clay__GetHashMapItem(id.id);
+    if (item != &Clay_LayoutElementHashMapItem_DEFAULT) {
+        Clay_FloatingElementConfig *fl = &data->elementThisFrame->config.floating;
+        int16_t z = fl->attachTo != CLAY_ATTACH_TO_NONE ? fl->zIndex
+            : has_surface ? surface_item->layoutElement->config.floating.zIndex : 0;
+        *fl = (Clay_FloatingElementConfig){
+            .offset = {item->boundingBox.x, item->boundingBox.y},
+            .parentId = Clay__HashString(CLAY_STRING("Clay__RootContainer"), 0).id,
+            .zIndex = z,
+            .attachTo = CLAY_ATTACH_TO_ROOT,
+            .pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_PASSTHROUGH,
+            .clipTo = CLAY_CLIP_TO_NONE,
+        };
     }
     if (!slot_id.id || !has_surface) return;
     Clay_LayoutElement *slot = tail_find_element(context, data->elementThisFrame, slot_id.id);
@@ -602,10 +603,10 @@ clay_exit_order_roots(const struct clay_root_order *prev, size_t prev_len,
             } else {
                 bool was_tiled = id_in_list(el->id, new_tiled_exits, new_tiled_len);
                 int rank;
-                if (was_tiled && last_tiled_prev >= 0)
-                    rank = last_tiled_prev * 2 + 1;
-                else if (pidx >= 0)
+                if (pidx >= 0)
                     rank = pidx * 2;
+                else if (was_tiled && last_tiled_prev >= 0)
+                    rank = last_tiled_prev * 2 + 1;
                 else
                     rank = INT_MAX;
                 exits[ei++] = (struct exit_item){
@@ -632,6 +633,8 @@ clay_exit_order_roots(const struct clay_root_order *prev, size_t prev_len,
             int32_t slot = -1;
             if (exits[i].rank != INT_MAX) {
                 for (int32_t j = 0; j < li; j++) {
+                    if (exits[i].was_tiled && live_is_tiled[j])
+                        continue;
                     if (live_rank[j] >= 0 && live_rank[j] > exits[i].rank) {
                         slot = j;
                         break;
@@ -639,7 +642,8 @@ clay_exit_order_roots(const struct clay_root_order *prev, size_t prev_len,
                 }
                 if (slot < 0) {
                     for (int32_t j = li - 1; j >= 0; j--) {
-                        if (live_rank[j] >= 0 && live_rank[j] < exits[i].rank) {
+                        if ((exits[i].was_tiled && live_is_tiled[j])
+                                || (live_rank[j] >= 0 && live_rank[j] < exits[i].rank)) {
                             slot = j + 1;
                             break;
                         }

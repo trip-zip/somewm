@@ -2207,12 +2207,86 @@ declare_client_frame(const struct widget_host *host, size_t i, int16_t z,
     composite_sized = sized;
 }
 
-/* A layout's client composite (spec D190). In flow in the normal layer the
- * frame takes the node's place with its sizing and words; in another layer
- * it floats over its cell, filling it (a GROW float takes its parent's box,
- * third_party/clay.h:2298-2309), at the layer's zIndex. A float node is
- * attached to its parent, or to the screen's root, at the client's band; a
- * padded float is the cell, holding the frame as its one child. */
+struct pending_client {
+	struct node *node;
+	struct widget_host host;
+	size_t index;
+	uint32_t parent_id;
+	int16_t z;
+	bool declared;
+};
+static struct pending_client *pending_clients;
+static size_t pending_clients_len, pending_clients_cap;
+
+static void
+pending_client_add(struct node *node, const struct widget_host *host,
+	size_t index, uint32_t parent_id, int16_t z)
+{
+	if (pending_clients_len == pending_clients_cap) {
+		pending_clients_cap = pending_clients_cap ? pending_clients_cap * 2 : 16;
+		p_realloc(&pending_clients, pending_clients_cap);
+	}
+	pending_clients[pending_clients_len++] = (struct pending_client) {
+		.node = node,
+		.host = *host,
+		.index = index,
+		.parent_id = parent_id,
+		.z = z,
+	};
+}
+
+static void
+declare_pending_client(struct pending_client *p)
+{
+	if (p->declared || recording->exhausted)
+		return;
+	p->declared = true;
+	struct widget_tree *d = p->host.tree;
+	size_t i = p->index;
+	const struct widget_node *n = &d->nodes[i];
+	int16_t z = p->z;
+	Clay_ElementDeclaration e = widget_node_decl(n, 0, NULL);
+	if (n->floating) {
+		e.floating.attachTo = CLAY_ATTACH_TO_ELEMENT_WITH_ID;
+		e.floating.parentId = p->parent_id;
+		e.floating.zIndex = z;
+		e.floating.pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_PASSTHROUGH;
+		if (!d->nodes[i + 1].client || frame_holds_chrome(d, i)) {
+			declare_client_frame(&p->host, i, z, &e, n->src[0], n->src[1], -1.0f, d->ids);
+			return;
+		}
+		/* The inset is the allocation; surface protocol minima may
+		 * overhang it without expanding the client border/titlebar area. */
+		Clay_ElementId cell = Clay__HashStringWithOffset(CLAY_STRING("client.cell"),
+			(uint32_t)n->client, 0);
+		d->ids[i] = cell.id;
+		native_open(cell);
+		native_configure(&e);
+		record_open("CELL", 0, cell, &e, n->src[0], n->src[1], NULL);
+		Clay_ElementDeclaration frame = widget_node_decl(&d->nodes[i + 1], z, NULL);
+		declare_client_frame(&p->host, i + 1, z, &frame, d->nodes[i + 1].src[0],
+			d->nodes[i + 1].src[1], -1.0f, d->ids);
+		native_close();
+		return;
+	}
+	bool saved_tiled = composite_tiled;
+	composite_tiled = true;
+	e.layout.sizing = (Clay_Sizing) { CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0) };
+	e.floating = (Clay_FloatingElementConfig) {
+		.attachTo = CLAY_ATTACH_TO_ELEMENT_WITH_ID,
+		.parentId = p->parent_id,
+		.zIndex = z,
+		.pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_PASSTHROUGH,
+		.clipTo = CLAY_CLIP_TO_ATTACHED_PARENT,
+	};
+	declare_client_frame(&p->host, i, z, &e, DECLARE_SRC_NONE, DECLARE_SRC_NONE, -1.0f, d->ids);
+	composite_tiled = saved_tiled;
+}
+
+/* A layout's client composite. Flow clients with band 0 stay inline; all other
+ * layout clients record their cell or parent attachment here and emit their
+ * frame when declare_walk reaches the client node, so clients in the same band
+ * share one stacking order. */
 static size_t
 declare_layout_client(const struct widget_host *host, size_t i, Clay_ElementDeclaration *e,
 	uint32_t *ids)
@@ -2238,52 +2312,26 @@ declare_layout_client(const struct widget_host *host, size_t i, Clay_ElementDecl
     int16_t z = client_z(c);
     if (z < 0 && n->attach != WIDGET_ATTACH_OUTPUT)
         z = 0;
-    Clay_ElementId cell = Clay__HashStringWithOffset(CLAY_STRING("client.cell"),
-        (uint32_t)n->client, 0);
     if (n->floating) {
-        if (!n->attach) {
-            e->floating.attachTo = CLAY_ATTACH_TO_ELEMENT_WITH_ID;
-            e->floating.parentId = Clay_GetOpenElementId();
-        }
-        e->floating.zIndex = z;
-        e->floating.pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_PASSTHROUGH;
-        if (!d->nodes[i + 1].client || frame_holds_chrome(d, i)) {
-			declare_client_frame(host, i, z, e, n->src[0], n->src[1], -1.0f, ids);
-            return end;
-        }
-        /* The inset is the allocation; surface protocol minima may
-         * overhang it without expanding the client border/titlebar area. */
-        ids[i] = cell.id;
-        native_open(cell);
-        native_configure(e);
-        record_open("CELL", 0, cell, e, n->src[0], n->src[1], NULL);
-        Clay_ElementDeclaration frame = widget_node_decl(&d->nodes[i + 1], z, NULL);
-        declare_client_frame(host, i + 1, z, &frame, d->nodes[i + 1].src[0],
-			d->nodes[i + 1].src[1], -1.0f, ids);
-        native_close();
+        uint32_t parent_id = n->attach ? screen_root_id().id : Clay_GetOpenElementId();
+        pending_client_add(c->node, host, i, parent_id, z);
         return end;
     }
-    bool saved_tiled = composite_tiled;
-    composite_tiled = true;
-    if (z == Z_CLIENT_NORMAL || z == 0) {
-		declare_client_frame(host, i, 0, e, n->src[0], n->src[1], -1.0f, ids);
+    if (z == 0) {
+        bool saved_tiled = composite_tiled;
+        composite_tiled = true;
+        declare_client_frame(host, i, 0, e, n->src[0], n->src[1], -1.0f, ids);
         composite_tiled = saved_tiled;
         return end;
     }
+    Clay_ElementId cell = Clay__HashStringWithOffset(CLAY_STRING("client.cell"),
+        (uint32_t)n->client, 0);
     Clay_ElementDeclaration slot = { .layout.sizing = e->layout.sizing };
     native_open(cell);
     native_configure(&slot);
     record_open("CELL", n->client, cell, &slot, n->src[0], n->src[1], NULL);
-    e->layout.sizing = (Clay_Sizing) { CLAY_SIZING_GROW(0), CLAY_SIZING_GROW(0) };
-    e->floating = (Clay_FloatingElementConfig) {
-        .attachTo = CLAY_ATTACH_TO_PARENT,
-        .zIndex = z,
-        .pointerCaptureMode = CLAY_POINTER_CAPTURE_MODE_PASSTHROUGH,
-        .clipTo = CLAY_CLIP_TO_ATTACHED_PARENT,
-    };
-	declare_client_frame(host, i, z, e, DECLARE_SRC_NONE, DECLARE_SRC_NONE, -1.0f, ids);
     native_close();
-    composite_tiled = saved_tiled;
+    pending_client_add(c->node, host, i, cell.id, z);
     return end;
 }
 
@@ -3719,6 +3767,7 @@ declare_screen(Monitor *m, screen_t *screen)
 	record_open("SCREEN", node_handle(screen->node), id, &e, DECLARE_SRC_USER, DECLARE_SRC_USER, NULL);
 	if (!recording->exhausted)
 		recording->records[recording->records_len - 1].screen_index = active_screen->index;
+	pending_clients_len = 0;
 	declare_screen_contents(m);
 	declare_notifications(m);
 	return true;
@@ -4067,7 +4116,12 @@ declare_walk(Monitor *m, struct node *n, const struct walk_path *path)
 			if (client_is_unmanaged(c)) {
 				if (monitor_for_unmanaged(c) != m) return;
 				declare_unmanaged_client(c);
-			} else if (!node_record(n, NULL)) return;
+			} else {
+				for (size_t k = 0; k < pending_clients_len; k++)
+					if (pending_clients[k].node == n)
+						declare_pending_client(&pending_clients[k]);
+				if (!node_record(n, NULL)) return;
+			}
 		} else if (!node_record(n, "SURFACE")) return;
 		break;
 	}
@@ -4137,6 +4191,9 @@ declare_walk(Monitor *m, struct node *n, const struct walk_path *path)
 		declare_walk(m, child, &here);
 	}
 	if (screen) {
+		for (size_t k = 0; k < pending_clients_len; k++)
+			declare_pending_client(&pending_clients[k]);
+		pending_clients_len = 0;
 		/* Attached wiboxes follow their targets, including targets in other attachments. */
 		wl_list_for_each(child, &n->children, link)
 			if (child->owner_kind == DECLARE_KIND_DRAWIN
@@ -5526,6 +5583,7 @@ failed:
     band->prev_roots_len = 0;
     band->new_tiled_exits_len = 0;
     band->live_tiled_len = 0;
+    pending_clients_len = 0;
     screens_clear();
     record_end();
     lua_settop(globalconf_L, lua_top);

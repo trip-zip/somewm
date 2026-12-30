@@ -251,6 +251,7 @@ runner.run_async(function()
         x = tg4.x + 20, y = tg4.y + 20, width = 180, height = 140,
         animation = false,
     }, 'ff20c040')
+    f4:raise()
     local ox4, oy4 = tg4.x + 100, tg4.y + 90
     local fx4, fy4 = tg4.x + 100, tg4.y + tg4.height - 60
     assert(async.wait_for_condition(function()

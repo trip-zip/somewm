@@ -1318,9 +1318,14 @@ luaA_awesome_test_declare_order(lua_State *L)
 	n = declare_output_order(s->monitor->declare, objects,
 		ORDER_CAP);
 	lua_createtable(L, n, 0);
+	int idx = 1;
 	for (int i = 0; i < n; i++) {
 		luaA_object_push(L, objects[i]);
-		lua_rawseti(L, -2, i + 1);
+		if (lua_isnil(L, -1)) {
+			lua_pop(L, 1);
+			continue;
+		}
+		lua_rawseti(L, -2, idx++);
 	}
 	return 1;
 }

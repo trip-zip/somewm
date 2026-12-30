@@ -55,7 +55,7 @@ runner.run_async(function()
             assert(c.screen.valid, 'client still belongs to the removed screen')
         end
         local dump = awesome._clay_tree(physical)
-        local screen_lines, surfaces, frames, line_number = {}, {}, {}, 0
+        local screen_lines, surfaces, frames, client_frames, line_number = {}, {}, {}, {}, 0
         local current_screen
         for line in dump:gmatch('[^\n]+') do
             line_number = line_number + 1
@@ -64,14 +64,18 @@ runner.run_async(function()
             if index then
                 current_screen = tonumber(index)
                 screen_lines[current_screen] = {line = line, number = line_number}
-            elseif line:match('^%s*CLIENT fullscreen_test ') then
-                assert(current_screen, 'tiled CLIENT must be inside a SCREEN subtree')
+            elseif line:match('^%s*CELL fullscreen_test ') then
+                assert(current_screen, 'tiled CELL must be inside a SCREEN subtree')
                 frames[#frames + 1] = {screen = current_screen, box = box(line)}
+            elseif line:match('^%s*CLIENT fullscreen_test ') then
+                assert(line:find(' band 20 ', 1, true), 'tiled CLIENT must float at band 20: ' .. line)
+                client_frames[#client_frames + 1] = box(line)
             elseif line:match('^%s*SURFACE fullscreen_test ') then
                 surfaces[#surfaces + 1] = {box = box(line), number = line_number}
             end
         end
-        assert(#frames == #clients, 'each client must declare one frame under its SCREEN')
+        assert(#frames == #clients, 'each client must declare one CELL under its SCREEN')
+        assert(#client_frames == #clients, 'each client must declare one CLIENT frame')
         assert(#surfaces == #clients, 'each client must declare one SURFACE')
         assert(select(2, dump:gsub('\n%s*SCREEN %d+ ', '')) == #screens)
         for _, s in ipairs(screens) do

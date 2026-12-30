@@ -20,6 +20,7 @@ runner.run_async(function()
     assert(a and b)
     for _, c in ipairs {a, b} do c.floating, c.shadow, c.border_width = false, false, 1 end
     if awful.client.tiled(s)[1] ~= a then a:swap(b) end
+    b:raise()
     s.selected_tag.gap, s.selected_tag.master_width_factor = 0, 0.5
     local failures, events = {}, {}
     for _, c in ipairs {a, b} do
@@ -41,7 +42,7 @@ runner.run_async(function()
         local width = tonumber(line:match('box %-?%d+,%-?%d+ (%d+)x'))
         local configured = tonumber((utils.wait_for_configure(report, tostring(width))))
         assert(width == 900 and configured == width, 'protocol minimum was not configured from the solved surface')
-        if not dump:find('CLIENT SPIRAL_HINT_A w=percent(0.5)', 1, true)
+        if not dump:find('CELL SPIRAL_HINT_A w=percent(0.5)', 1, true)
                 or not dump:match('CLIENT SPIRAL_HINT_A [^\n]-box 0,0 640x720') then
             failures[#failures + 1] = layout.name
         end
