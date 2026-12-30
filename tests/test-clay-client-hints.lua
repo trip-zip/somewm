@@ -33,9 +33,11 @@ runner.run_steps({
  end,
  function(n)
   local ok,err=pcall(function()
-   local x,w,slot=box('CLIENT',a)
+   local cx,cw,cell=box('CELL',a)
+   local x,w=box('CLIENT',a)
    local sx,sw,leaf=box('SURFACE',a)
-   assert(w==628 and slot:find('percent(0.5)',1,true),'master percent not authoritative')
+   assert(cw==628 and cell:find('percent(0.5)',1,true),'master percent not authoritative')
+   assert(x==cx and w==cw,'client frame does not match cell')
    assert(sw==800 and sx==x+1,'surface does not honor minimum')
    assert(sx+sw-(x+w-1)==174,'minimum overhang must be exactly 800-626=174')
    assert(leaf:find('protocol',1,true),'missing hint provenance')

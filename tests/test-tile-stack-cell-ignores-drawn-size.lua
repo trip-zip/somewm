@@ -53,7 +53,7 @@ runner.run_steps({
         baseline = tree
         if not (settled and heights.stack_cells and heights.stack_plain
                 and dump:find('CONFIGURE stack_cells', 1, true)
-                and dump:find('CLIENT master_plain w=percent', 1, true)) then
+                and dump:find('CELL master_plain w=percent', 1, true)) then
             assert(n < 50, 'the stack never settled with the cell client beside its probe: ' .. dump)
             return
         end

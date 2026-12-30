@@ -26,11 +26,12 @@ runner.run_async(function()
     assert(async.wait_for_condition(function()
         local dump = awesome._clay_tree(s)
         local workarea = dump:match('\n( +)WORKAREA ')
-        local frame = dump:match('\n( +)CLIENT drawin_order_tile ')
+        local cell = dump:match('\n( +)CELL drawin_order_tile ')
+        local frame = dump:match('\n( +)CLIENT drawin_order_tile [^\n]*attach ELEMENT [^\n]*band 20 ')
         local slot = dump:match('\n( +)SLOT drawin_order_tile ')
         local attached = dump:match('\n  SURFACE drawin_order_tile [^\n]*attach PARENT ')
-        return workarea and frame and slot and #frame > #workarea and #slot > #frame and attached
-    end, 3), 'tiled frame and SLOT remain under WORKAREA with SURFACE attached to its parent')
+        return workarea and cell and frame and slot and #cell > #workarea and #slot > #frame and attached
+    end, 3), 'tiled CELL remains under WORKAREA with CLIENT at band 20 and SURFACE attached to its parent')
     pair.a.visible, pair.b.visible = false, false
     c:kill()
     assert(async.wait_for_condition(function() return not c.valid end, 3))

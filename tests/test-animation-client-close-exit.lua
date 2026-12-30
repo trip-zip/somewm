@@ -512,6 +512,7 @@ runner.run_async(function()
         x = tg12.x + 20, y = tg12.y + 20, width = 180, height = 140,
         animation = false,
     }, 'ff20c040')
+    f12:raise()
     local ox12, oy12 = tg12.x + 100, tg12.y + 90
     local fx12, fy12 = tg12.x + 100, tg12.y + tg12.height - 60
     assert(async.wait_for_condition(function()

@@ -17,6 +17,7 @@ runner.run_steps({
   a.floating=false;b.floating=false;a.shadow=false;b.shadow=false
   a.border_width=1;b.border_width=1
   if awful.client.tiled(screen[1])[1]~=a then a:swap(b) end
+  a:raise();b:raise()
   return true
  end,
  function(n)

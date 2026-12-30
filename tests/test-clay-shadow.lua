@@ -173,7 +173,7 @@ runner.run_async(function()
     async.sleep(0.02)
     example.pixel(f.x+f.width+1,f.y+20,'#bfbfbf')
     popup.visible=false;under.visible=false
-    -- The bundled tile producer also puts in-flow client shadows under surfaces.
+    -- The bundled tile producer puts client shadows one band below their frame.
     screen[1].selected_tag.layout=awful.layout.suit.tile
     screen[1].selected_tag.gap=12
     awful.spawn {binary,'SHADOW_TILE_A'};awful.spawn {binary,'SHADOW_TILE_B'}
@@ -187,7 +187,7 @@ runner.run_async(function()
             local client=record(tree,'CLIENT',name)
             local line=record(tree,'SURFACE',name)
             local shadow=record(tree,'SHADOW',name)
-            if not client or not line or not shadow or not shadow:find('band -1',1,true) then return false end
+            if not client or not line or not shadow or not shadow:find('band 19',1,true) then return false end
             local content=box(line)
             local r,g,b=capture.read(im,content.x+content.width-2,content.y+50)
             if r~=64 or g~=64 or b~=64 then return false end
@@ -196,7 +196,7 @@ runner.run_async(function()
     end)
     for _,name in ipairs{'SHADOW_TILE_A','SHADOW_TILE_B'} do
         local frame=box(record(dump,'CLIENT',name));local content=box(record(dump,'SURFACE',name))
-        shadow(dump,name,-1,frame,-15,-15,12)
+        shadow(dump,name,19,frame,-15,-15,12)
         dark(frame.x-1,frame.y+50)
         example.pixel(content.x+1,content.y+50,'#404040')
         example.pixel(content.x+content.width-2,content.y+50,'#404040')

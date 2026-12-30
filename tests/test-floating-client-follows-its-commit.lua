@@ -155,6 +155,7 @@ local function on_manage(cl)
     cl.border_width = 2
     awful.titlebar(cl, {size = 30})
     awful.titlebar(cl, {size = 20, position = 'left'})
+    cl:raise()
 end
 
 runner.run_steps(flat{

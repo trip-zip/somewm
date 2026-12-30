@@ -63,13 +63,16 @@ runner.run_async(function()
         assert(solved > before, 'solved callback did not run')
         assert(tonumber(dump:match('\n  roots flow %d+ floating %d+ derived (%d+) legacy %d+\n'))
             == 0, dump)
-        local actual = {}
+        local actual, client_count = {}, 0
         for line in dump:gmatch('[^\n]+') do
-            if line:match('^%s*CLIENT ') then
+            if line:match('^%s*CELL ') then
                 local x, y, w, h = line:match('box (%-?%d+),(%-?%d+) (%d+)x(%d+)')
                 actual[#actual + 1] = table.concat({x, y, w, h}, ',')
+            elseif line:match('^%s*CLIENT ') then
+                client_count = client_count + 1
             end
         end
+        assert(client_count == #actual, dump)
         assert(select(2, dump:gsub('\n%s*CAROUSEL_COLUMN ', '')) == #actual, dump)
         if expected then
             assert(#actual == #expected, name .. '\n' .. diagnostic(dump))

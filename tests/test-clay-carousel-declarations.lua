@@ -87,6 +87,7 @@ runner.run_async(function()
             events[#events + 1] = original
         end)
     end
+    for i = 1, 3 do clients[i]:raise() end
     local grouped = {
         {clients = {clients[1], clients[2]}, width_fraction = .5},
         {clients = {clients[3]}, width_fraction = 1},
@@ -108,11 +109,16 @@ runner.run_async(function()
         for _, gap in ipairs {0, 8} do
             inputs.gap = gap
             local dump = solve(orientation .. '-gap' .. gap)
-            expect(dump, 'CLIENT', expected[orientation][gap])
+            expect(dump, 'CELL', expected[orientation][gap])
+            for i, want in ipairs(expected[orientation][gap]) do
+                local x, y, w, h = dump:match('CLIENT STRIP_' .. i .. ' [^\n]-box (%-?%d+),(%-?%d+) (%d+)x(%d+)')
+                assert(x and table.concat({tonumber(x), tonumber(y), tonumber(w), tonumber(h)}, ',') == table.concat(want, ','),
+                    'CLIENT STRIP_' .. i .. ' box mismatch: ' .. tostring(x) .. ',' .. tostring(y) .. ',' .. tostring(w) .. ',' .. tostring(h))
+            end
             expect(dump, 'CAROUSEL_COLUMN', vertical and
                 {{0,0,1280,360},{0,360,1280,720}} or {{0,0,640,720},{640,0,1280,720}})
-            local surfaces = boxes(dump, 'SURFACE')
-            assert(surfaces[1][3] == 800 and surfaces[1][4] == 500,
+            local sw, sh = dump:match('SURFACE STRIP_1 [^\n]-box %-?%d+,%-?%d+ (%d+)x(%d+)')
+            assert(tonumber(sw) == 800 and tonumber(sh) == 500,
                 'protocol minimum must overhang its allocated slot')
             assert(dump:find('w=grow>=800 protocol h=grow>=500 protocol', 1, true))
             example.wait_pixel(20,20,'#cc0000')
@@ -177,7 +183,7 @@ runner.run_async(function()
     local regrouped = solve('regrouped')
     expect(regrouped, 'CAROUSEL_COLUMN', {{40,40,1200,640}})
     local order = {}
-    for name in regrouped:gmatch('\n%s+CLIENT (STRIP_%d+) ') do order[#order + 1] = name end
+    for name in regrouped:gmatch('\n%s+CELL (STRIP_%d+) ') do order[#order + 1] = name end
     assert(table.concat(order, ',') == 'STRIP_3,STRIP_1,STRIP_2')
 
     -- Public centering declares percent margins; peek is viewport padding.

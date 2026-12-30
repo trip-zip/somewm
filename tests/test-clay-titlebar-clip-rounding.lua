@@ -90,8 +90,9 @@ runner.run_steps({
         assert(client_line, "missing CLIENT " .. master.class .. "\n" .. dump)
         -- The frame's padding is the client's border_width; none prints no pad.
         local bw = master.border_width
-        assert(client_line:find(bw > 0 and string.format(" pad %d,%d,%d,%d", bw, bw, bw, bw)
-            or " column box ", 1, true), "client padding is not border_width " .. bw .. ": " .. client_line)
+        assert(bw > 0 and client_line:find(string.format(" pad %d,%d,%d,%d", bw, bw, bw, bw), 1, true)
+            or bw == 0 and not client_line:find(" pad ", 1, true),
+            "client padding is not border_width " .. bw .. ": " .. client_line)
         local width = math.floor(w + 0.5) - 2 * bw
         local evidence = os.getenv("SOMEWM_EXAMPLE_EVIDENCE")
         if evidence then
