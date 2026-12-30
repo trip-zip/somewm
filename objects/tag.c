@@ -286,7 +286,7 @@ luaA_tag_set_activated(lua_State *L, tag_t *tag)
  * AwesomeWM-compatible properties: screen, mfact, nmaster
  * ======================================================================== */
 
-/** Get tag screen property
+/** Get internal C tag screen backing pointer
  * \param L Lua state
  * \param tag Tag object
  * \return 1 (pushes screen object or nil)
@@ -301,7 +301,7 @@ luaA_tag_get_screen(lua_State *L, tag_t *tag)
 	return 1;
 }
 
-/** Set tag screen property
+/** Set internal C tag screen backing pointer
  * \param L Lua state
  * \param tag Tag object
  * \return 0
@@ -314,11 +314,7 @@ luaA_tag_set_screen(lua_State *L, tag_t *tag)
 	if (!lua_isnil(L, -1))
 		new_screen = luaA_checkscreen(L, -1);
 
-	if (tag->screen != new_screen) {
-		tag->screen = new_screen;
-		luaA_awm_object_emit_signal(L, -3, "property::screen", 0);
-	}
-
+	tag->screen = new_screen;
 	return 0;
 }
 
@@ -504,7 +500,7 @@ tag_class_setup(lua_State *L)
 		{ "name", (lua_class_propfunc_t) luaA_tag_set_name, (lua_class_propfunc_t) luaA_tag_get_name, (lua_class_propfunc_t) luaA_tag_set_name },
 		{ "selected", (lua_class_propfunc_t) luaA_tag_set_selected, (lua_class_propfunc_t) luaA_tag_get_selected, (lua_class_propfunc_t) luaA_tag_set_selected },
 		{ "activated", (lua_class_propfunc_t) luaA_tag_set_activated, (lua_class_propfunc_t) luaA_tag_get_activated, (lua_class_propfunc_t) luaA_tag_set_activated },
-		{ "screen", (lua_class_propfunc_t) luaA_tag_set_screen, (lua_class_propfunc_t) luaA_tag_get_screen, (lua_class_propfunc_t) luaA_tag_set_screen },
+		{ "_screen", (lua_class_propfunc_t) luaA_tag_set_screen, (lua_class_propfunc_t) luaA_tag_get_screen, (lua_class_propfunc_t) luaA_tag_set_screen },
 		{ "mfact", (lua_class_propfunc_t) luaA_tag_set_mfact, (lua_class_propfunc_t) luaA_tag_get_mfact, (lua_class_propfunc_t) luaA_tag_set_mfact },
 		{ "nmaster", (lua_class_propfunc_t) luaA_tag_set_nmaster, (lua_class_propfunc_t) luaA_tag_get_nmaster, (lua_class_propfunc_t) luaA_tag_set_nmaster },
 	};
