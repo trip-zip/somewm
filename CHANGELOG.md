@@ -4,13 +4,24 @@ All notable changes to somewm will be documented in this file.
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-30
+
+Minor release. 111 commits since 2.1.2. Replaces `wlr_scene` with somewm's own
+GLES2 renderer, drops the wlroots patches, and falls back to `llvmpipe`
+automatically without a GPU. Adds arbitrary `gears.shape` client paths,
+`client.content_radius`, GPU SDF shadows, custom animation easing and stagger
+with exit snapshots, `keyboard-shortcuts-inhibit-v1`, opt-out `naughty.dbus`,
+non-blocking lockscreen PAM feedback, `somewm-client` completions, and
+`somewm.memory.stats()`. Existing 2.1 `rc.lua` configs run unchanged outside
+the Changed items below.
+
 ### Added
 
 - `naughty.dbus.enabled` (default `true`) controls whether `naughty` owns `org.freedesktop.Notifications`, and `naughty.dbus.owned` reports whether it currently holds the name. Setting `naughty.dbus.enabled = false` in `rc.lua` avoids touching the session bus; toggling it at runtime releases or re-acquires the name.
 - `.animation` takes `easing` (`"ease_out"`, `"ease_in"`, `"ease_in_out"`, `"linear"`, a cubic bezier `{x1, y1, x2, y2}` or a function) and `delay`. `stagger` delays each child of a layout, or each tiled client, a step more than the one before.
-- Clients, wiboxes, widgets and `ui.box` emit `animation::start` and `animation::end` around each change they animate, also when reduced motion makes the change instant.
+- Clients, wiboxes, and widgets emit `animation::start` and `animation::end` around each change they animate, also when reduced motion makes the change instant.
 - Widgets animate `position`, `fg` and `opacity`, and take `enter` and `exit` effects.
-- `.animation = {duration = 0.2, enter = "fade", exit = "fade"}` works on clients, wiboxes, widgets and `ui.box`. `properties` accepts `"geometry"` for `"box"` on all four and `"bg"` for `"background"` on clients and wiboxes.
+- `.animation = {duration = 0.2, enter = "fade", exit = "fade"}` works on clients, wiboxes, and widgets. `properties` accepts `"geometry"` for `"box"` on all three and `"bg"` for `"background"` on clients and wiboxes.
 - `enter`, `exit`, `appear`, `disappear`, `tag` and their theme keys accept value tables with `opacity` (0 to 1), `scale` (0 to 1, optionally combined with a scale anchor word) and `offset = {x, y}` in pixels, alone or alongside effect words. Widgets accept `opacity` and `offset`.
 - `beautiful.animation_panel_*` and `beautiful.animation_widget_*` set the animation defaults for wiboxes and for widgets.
 - `somewm.animation.reduced_motion` follows the desktop's reduced-motion setting. Assign `true` or `false` to override it.
@@ -18,9 +29,8 @@ All notable changes to somewm will be documented in this file.
 - `client.content_radius` rounds the window content independently of its frame, with one radius or a table of named corner radii; the cut corners show the border color.
 - `client.shape` takes any `gears.shape` function. The window, its titlebars and its border follow the path, and a click outside it reaches what is below.
 - `somewm-client wallpaper fill <path> [screen]` scales the image to cover the screen with no borders.
-- `ui.box` draws a box with size, layout, paint, content, animation, position, attachment, cursor and input_passthrough words, nested or alone, with pointer signals, as the first pieces of the 2.2 `ui` preview.
-- `screen.tree`, `client.parent` and `client.children` expose the compositor's node tree. Client nodes can be reordered among their siblings.
-- While the session is locked, a lock cover's node reports `layer` as `lock_cover` and the lock surface's node as `lock_surface`.
+- `keyboard-shortcuts-inhibit-v1` (`zwp_keyboard_shortcuts_inhibit_manager_v1`) lets the focused client inhibit Lua keybindings so shortcut combos reach VM viewers, remote desktop clients, and nested compositors. `Ctrl-Alt-Backspace`, `Ctrl-Alt-F<n>`, and active keygrabbers still take precedence.
+- `somewm-client` adds per-command `--help`/`help`, `--help-all`, and unified `--completions <bash|zsh|fish>` from one command catalog. `awful.ipc.register()` accepts optional help metadata for custom commands.
 - The bundled lockscreen shows the number of failed attempts, a countdown while PAM delays the next attempt, and PAM's message when it sends one, such as an account lockout.
 - `require("somewm").memory.stats()` reports the compositor's resident size and the bytes held by the Lua heap, the renderer's pixel buffers, the layout arenas, the wallpaper and the C heap.
 
@@ -31,18 +41,29 @@ All notable changes to somewm will be documented in this file.
 - `make install` puts the systemd user unit under the install prefix. With the default prefix it moves to `/usr/local/lib/systemd/user/`. Delete the old `/usr/lib/systemd/user/somewm.service` and `somewm-shutdown.target` by hand.
 - Rounded titlebars inset their widgets away from the corners. Set `corner_padding = false` in `awful.titlebar` to retain edge placement, or a number to choose the inset.
 - Numeric client shapes round and clip the entire frame, including its border and background, so changing `content_radius` no longer changes the outer silhouette.
-- A wibox's node can be reordered among its siblings with `move_before`, `move_after`, `append`, `push` and `swap`, and its draw order follows. Reordering an attached wibox (a popup, tooltip or menu) or a notification does not change its draw order.
+- Tiled, maximized, and floating clients in the normal layer share one stacking order (`c:raise()` and `c:lower()` work across all three), and `client.below` stacks below tiled clients, matching AwesomeWM.
 - Text, images and bars inside a shaped widget, wibox or popup are cut by the renderer. Moving or animating a shaped popup no longer redraws its contents.
 - Rounded corners, shadows and shaped clips are drawn by somewm's own renderer.
-- `WLR_RENDERER=pixman` is no longer supported.
+- `WLR_RENDERER=pixman` and other non-GLES2 values such as `vulkan` are ignored with a warning. somewm always initializes GLES2 and falls back automatically to software GLES2 (Mesa `llvmpipe`) on hosts and VMs without a usable hardware GPU render node.
 - The linux-drm-syncobj protocol is no longer advertised. Clients fall back to implicit sync.
-- `ui.box` x and y are offsets from its parent screen. Moving a box keeps its screen parent.
 - A button release binding fires on the wibox or window that got the press, wherever the pointer is when the button comes up. A release whose press was on the desktop fires root bindings only over the desktop.
 - Root button bindings match modifiers exactly, like wibox and client bindings. `awful.button({ }, ...)` on the desktop no longer fires while a modifier is held. Use `{ "Any" }` for a binding that ignores modifiers.
 - `somewm --check` reports removed and changed API names with their replacements and docs links. A config that uses a removed name now exits 1 or 2. Both `--check` and the X11 warning at startup also scan the files a module loads with `require(... .. "name")`.
 - A wrong password no longer freezes the compositor for PAM's failure delay. `awesome.authenticate()` returns false without checking the password until the delay ends.
 
 ### Fixed
+
+- `somewm-client tag screen` and `t.screen = s` move a tag to the target screen again instead of failing when `tag.screen` shadowed `awful.tag.object.set_screen`.
+- Key repeat is canceled across hot-reloads and keymap swaps instead of continuing to repeat.
+- The bundled lockscreen keeps a single password UI surface that moves to a remaining or newly connected screen when its output is unplugged.
+- `somewm-client client master`, `client swap`, `client zoom`, and `rule add` JSON parsing work again.
+- `mouse.object_under_pointer()` hit-tests the render tree instead of reading stale client geometry, preventing a crash over closed X11 menus.
+- Tablet tools no longer fight `wl_pointer` focus on frame refreshes, a pointer click takes the cursor back from a hovering stylus, and `mousegrabber` callbacks run only on mouse events instead of every redraw.
+- Touch motion, pointer-constraint cursor hints (including on titlebars, subsurfaces, and layer surfaces), and drag projection over wibars use rendered surface coordinates, and drag motion events no longer send timestamp 0.
+- A floating client's frame and geometry shrink when its maximum size hints shrink, and fit its titlebars.
+- Hidden drawins such as closed popups are reassigned when their screen is removed so they remain visible when shown again after undocking.
+- Textbox markup that opens with a colored `<span>` colors only that span instead of coloring the rest of the text.
+- XWayland surfaces that commit a buffer before association map reliably under software XWayland, withdrawn XWayland windows survive hot-reloads, and in-flight systray D-Bus calls are canceled cleanly on exit.
 
 - XDG autostart apps launched by the systemd user session now wait until `WAYLAND_DISPLAY` and `DISPLAY` are exported, instead of failing at login with "cannot open display".
 - somewm no longer claims `org.freedesktop.Notifications` when `rc.lua` does not load `naughty`. Before, `awful.ipc` eagerly required `naughty` on startup, blocking external daemons such as `mako` and `dunst`. `naughty.dbus` also uses `DO_NOT_QUEUE` so it yields to an already-running daemon instead of taking over when that daemon restarts.
